@@ -1,9 +1,9 @@
 """Look at sprites from sprites_data.py without starting the game.
 
-    python3 preview_sprites.py                        every sprite on one sheet
-    python3 preview_sprites.py daisy my_new_flower    just these
-    python3 preview_sprites.py sunflower_gold         a plant or mutant id from data.py, in its recolour
-    python3 preview_sprites.py daisy --png daisy.png  write a picture instead of opening a window
+    python3 -m bloom_bills.preview_sprites                        every sprite on one sheet
+    python3 -m bloom_bills.preview_sprites daisy my_new_flower    just these
+    python3 -m bloom_bills.preview_sprites sunflower_gold         a plant or mutant id from data.py, in its recolour
+    python3 -m bloom_bills.preview_sprites daisy --png daisy.png  write a picture instead of opening a window
 
 The window redraws itself whenever sprites_data.py or data.py is saved, so it
 can stay open beside the editor while you draw. G toggles a pixel grid, the

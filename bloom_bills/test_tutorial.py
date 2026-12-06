@@ -11,7 +11,7 @@ import pygame
 from . import gfx
 from .settings import ACCENT, CANVAS_H, CANVAS_W
 from .sprites_data import GRIDS, PALETTE
-from .tutorial import BOX_H, BOX_W, BOX_X, BOX_Y, DialogueOverlay, DialogueStep, guide_steps, tutorial_steps
+from .tutorial import BOX_H, BOX_W, BOX_Y, DialogueOverlay, DialogueStep, guide_steps, tutorial_steps
 
 
 class TutorialAppTests(unittest.TestCase):

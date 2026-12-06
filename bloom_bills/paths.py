@@ -8,7 +8,13 @@ APP_FOLDER = "BloomAndBills"
 
 
 def save_dir():
-    """Return (and ensure) the user data directory, honoring BLOOM_SAVE_DIR."""
+    """Return (and ensure) the user data directory, honoring BLOOM_SAVE_DIR.
+
+    Note on durability: save.py fsyncs each save file before its atomic
+    rename. Fully durable writes would also fsync the containing directory
+    after the rename, which is portable nowhere good (Windows offers no
+    directory fd at all), so the file-level fsync is the line drawn here.
+    """
     override = os.environ.get("BLOOM_SAVE_DIR")
     if override:
         folder = Path(override)

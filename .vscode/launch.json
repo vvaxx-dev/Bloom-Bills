@@ -2,10 +2,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Plant Game",
+            "name": "Bloom & Bills",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/main.py",
+            "module": "bloom_bills.main",
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "justMyCode": true

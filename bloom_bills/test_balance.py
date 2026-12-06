@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pygame
@@ -117,6 +118,15 @@ class EconomyTests(unittest.TestCase):
         self.assertGreater(first, 0)
         self.assertGreater(second, first * 4)
         self.assertGreater(third, second * 4)
+
+    def test_endless_bills_climb_6x_after_the_eighth(self):
+        """Bills 1-8 grow 5x; endless play then grows them 6x per bill."""
+        run = Run(seed=1)
+        self.assertEqual(run.bill_for_round(24), 23437500)          # the eighth bill
+        self.assertEqual(data.bill_for_quota(9), 23437500 * 6)      # first endless bill
+        self.assertEqual(run.bill_for_round(27), data.bill_for_quota(9))
+        self.assertEqual(data.bill_for_quota(10), 23437500 * 6 * 6)
+        self.assertGreater(run.bill_for_round(30), run.bill_for_round(27) * 5)
 
 
 class MechanicTests(unittest.TestCase):
@@ -919,7 +929,7 @@ class ShelfInteractionTests(unittest.TestCase):
 
     def test_for_sale_shelf_stays_on_screen(self):
         from .packs import BUY_BOX, PACKS_BOX, SEED_BOX, GO_BTN
-        scene = self.packs_scene()
+        self.packs_scene()
         boxes = [PACKS_BOX, SEED_BOX, BUY_BOX, GO_BTN]
         for name, r in (("packs", PACKS_BOX), ("seeds", SEED_BOX), ("buy", BUY_BOX)):
             self.assertGreaterEqual(r[0], 0, name)
@@ -1664,6 +1674,109 @@ class RegressionFixTests(unittest.TestCase):
             self.assertTrue((saves.folder / "run.json.bak").exists())
             self.assertIsNotNone(app.run)
 
+    def test_a_mid_round_snapshot_reloads_as_packs_and_refunds_planted_seeds(self):
+        """Planting spends seeds immediately, so resetting to packs must hand
+        them back; the crops may be lost, the seeds may not."""
+        run = Run(seed=7)
+        run.begin_round()
+        run.seeds["daisy"] = 5
+        run.plant(0, "daisy")
+        run.plant(1, "daisy")
+        self.assertEqual(run.seeds["daisy"], 3)
+        loaded = Run.from_dict(run.to_dict())
+        self.assertEqual(loaded.phase, "packs")
+        self.assertEqual(loaded.seeds.get("daisy"), 5)
+        self.assertTrue(all(p.species is None for p in loaded.plots))
+
+    def test_a_mid_round_snapshot_credits_mutant_crops_to_their_base_seed(self):
+        """A planted mutant has no seed of its own (nobody sells or grants one):
+        the seed that was spent was the base plant's, so that is what comes back."""
+        run = Run(seed=7)
+        run.begin_round()
+        run.seeds["sunflower"] = 2
+        run.plots[0] = Plot("sunflower_gold")
+        loaded = Run.from_dict(run.to_dict())
+        # The two held seeds plus the one the mutant crop was planted from.
+        self.assertEqual(loaded.seeds.get("sunflower"), 3)
+        self.assertIsNone(loaded.seeds.get("sunflower_gold"))
+
+    def test_from_dict_survives_junky_field_types_instead_of_crashing(self):
+        """One bad value in run.json costs that field, not the run."""
+        run = Run(seed=1)
+        saved = run.to_dict()
+        saved.update({
+            "money": "junk", "round": None, "rng": [3, "bad", None],
+            "counters": [1, 2, 3], "mastery": {"daisy": "12", "orchid": None},
+            "seeds": {"daisy": "4", "orchid": -5, "not_a_plant": 7},
+            "plots": ["junk", None], "perks": {"cash": "3", "plots": None, "yield": True},
+            "free_offer": True, "bill_waivers": "2", "pending_bill": "x",
+        })
+        loaded = Run.from_dict(saved)
+        self.assertEqual(loaded.money, 0)
+        self.assertEqual(loaded.round, 1)
+        self.assertEqual(loaded.seeds, {"daisy": 4})
+        self.assertEqual(loaded.mastery, {"daisy": 12})
+        self.assertEqual(loaded.counters, {"harvest": 0, "water": 0, "rounds": 0})
+        self.assertEqual(loaded.perks, {"cash": 3})
+        self.assertEqual(len(loaded.plots), 4)      # junk entries dropped, defaults kept
+        self.assertIsNone(loaded.free_offer)        # a bool is not an offer index
+        self.assertEqual(loaded.bill_waivers, 2)
+        self.assertEqual(loaded.pending_bill, 0)
+
+
+class SavePathTests(unittest.TestCase):
+    """paths.py picks the right home for the save folder on every platform."""
+
+    def test_linux_uses_xdg_data_home_or_the_default(self):
+        from . import paths
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"XDG_DATA_HOME": tmp}, clear=True):
+                self.assertEqual(paths.save_dir(), Path(tmp) / "BloomAndBills")
+            with patch.dict(os.environ, {}, clear=True), \
+                    patch("bloom_bills.paths.Path.home", return_value=Path(tmp) / "home"):
+                self.assertEqual(
+                    paths.save_dir(),
+                    Path(tmp) / "home" / ".local" / "share" / "BloomAndBills")
+
+    def test_bloom_save_dir_override_beats_everything(self):
+        from . import paths
+        with tempfile.TemporaryDirectory() as xdg, tempfile.TemporaryDirectory() as override:
+            with patch.dict(os.environ,
+                            {"XDG_DATA_HOME": xdg, "BLOOM_SAVE_DIR": override}, clear=True):
+                self.assertEqual(paths.save_dir(), Path(override))
+
+    def test_macos_uses_application_support(self):
+        from . import paths
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {}, clear=True), \
+                patch("sys.platform", "darwin"), \
+                patch("bloom_bills.paths.Path.home", return_value=Path(tmp)):
+            self.assertEqual(
+                paths.save_dir(),
+                Path(tmp) / "Library" / "Application Support" / "BloomAndBills")
+
+    def test_windows_uses_appdata(self):
+        from . import paths
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"APPDATA": tmp}, clear=True), \
+                patch("sys.platform", "win32"), \
+                patch("bloom_bills.paths.Path.home", return_value=Path(tmp)):
+            self.assertEqual(paths.save_dir(), Path(tmp) / "BloomAndBills")
+
+
+class MainBootstrapTests(unittest.TestCase):
+    """`python3 bloom_bills/main.py` runs the file outside its package; the
+    bootstrap has to register the package before the relative imports run."""
+
+    def test_bootstrap_registers_the_package_and_is_idempotent(self):
+        import sys
+        from .main import bootstrap_package
+
+        first = bootstrap_package()
+        self.assertEqual(first, "bloom_bills")
+        self.assertIn("bloom_bills", sys.modules)
+        self.assertEqual(bootstrap_package(), first)
+
 
 
 
@@ -1963,8 +2076,8 @@ class DesertAndLayoutPlantTests(unittest.TestCase):
         # touch, not even at a corner, and each patch holds exactly one leaf.
         patches = sprite_patches(five, "l")
         self.assertEqual(len(patches), 5)
-        for patch in patches:
-            self.assertEqual(sum(1 for leaf in leaves if leaf & patch), 1)
+        for leaf_patch in patches:
+            self.assertEqual(sum(1 for leaf in leaves if leaf & leaf_patch), 1)
         self.assertEqual(data.PLANTS["five_leaf_clover"]["art"], "five_leaf_clover")
         self.assertFalse(data.PLANTS["five_leaf_clover"]["pays"])
         self.assertGreater(
@@ -3266,6 +3379,38 @@ class RunArcTests(AppTestCase):
         beat = tutorial.beat_for(reloaded, self.app.profile)
         self.assertFalse(beat and beat[0].startswith("arc-"),
                          "Moss must not repeat a run beat after a reload")
+
+    def test_continue_run_applies_heirlooms_bought_while_the_run_was_parked(self):
+        self.quiet_run(2)
+        self.app.save_run()
+        self.app.run = None
+        # Back on the title screen the player spends banked heirlooms on the
+        # shelf; the parked run has to pick those levels up on Continue.
+        self.app.profile["perks"]["cash"] = 2
+        self.app.saves.save_profile(self.app.profile)
+        self.app.continue_run()
+        self.assertIsNotNone(self.app.run)
+        self.assertEqual(self.app.run.perk("cash"), 2)
+        self.assertGreater(self.app.run.interest_rate(), 0)
+        # The run's own heirloom payout is untouched by the sync.
+        self.assertEqual(self.app.run.heirlooms_spent, 0)
+
+    def test_save_run_never_writes_a_live_round_snapshot(self):
+        """run.json only ever holds packs/shop/summary states: reloading a
+        snapshot resets the round to packs by contract, and a mid-round file
+        would make planted seeds vanish (planting spends them immediately)."""
+        app = self.app
+        app.new_run()
+        app.dialogue_modal = None
+        run = app.run
+        run.seeds["daisy"] = 3
+        self.assertTrue(run.plant(0, "daisy"))
+        run.phase = "round"
+        app.save_run()                          # mid-round: must be a no-op
+        saved = app.saves.load_run()
+        self.assertIsNotNone(saved)             # new_run's packs snapshot
+        self.assertEqual(saved["phase"], "packs")
+        self.assertEqual(sum(1 for p in saved["plots"] if p["species"]), 0)
 
     def test_a_skipped_beat_counts_as_heard(self):
         run = self.quiet_run(2)

@@ -25,6 +25,33 @@ from .settings import (
 MAX_EVENTS = 300
 
 
+def _safe_int(value, default=0):
+    """Coerce a saved scalar to int, falling back to `default` for junk.
+
+    Save files are player-editable JSON and older builds may have written
+    other shapes, so every field read back from run.json goes through this
+    instead of a bare int() that would throw and cost the player the run.
+    Booleans are rejected: bool is an int subclass, but `True` stored in a
+    money field must not quietly become 1.
+    """
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value, default=0.0):
+    """The float twin of `_safe_int`."""
+    if isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def milestone_level(count):
     """Number of harvest-mastery thresholds reached; each level doubles species yield."""
     return sum(1 for t in data.MILESTONES if count >= t)
@@ -101,20 +128,21 @@ class Plot:
 
     @classmethod
     def from_dict(cls, d):
+        """Rebuild a plot from its saved dict, tolerating missing or junky fields."""
         species = d.get("species")
         if species not in data.PLANTS:
             species = None
         return cls(
             species,
-            float(d.get("progress", 0)),
-            float(d.get("water_left", 0)),
-            float(d.get("water_cd", 0)),
-            int(d.get("harvests", 0)),
-            int(d.get("fed", 0)),
-            float(d.get("gorged", 0)),
-            float(d.get("bloom", 1.0)),
-            float(d.get("creep_cd", 0)),
-            float(d.get("mature_time", 0.0)),
+            _safe_float(d.get("progress", 0)),
+            _safe_float(d.get("water_left", 0)),
+            _safe_float(d.get("water_cd", 0)),
+            _safe_int(d.get("harvests", 0)),
+            _safe_int(d.get("fed", 0)),
+            _safe_float(d.get("gorged", 0)),
+            _safe_float(d.get("bloom", 1.0), 1.0),
+            _safe_float(d.get("creep_cd", 0)),
+            _safe_float(d.get("mature_time", 0.0)),
             bool(d.get("sick", False)),
             bool(d.get("aphids", False)),
             bool(d.get("starlit", False)),
@@ -126,9 +154,22 @@ class Run:
     """Complete state and rules engine for a single Bloom & Bills run."""
 
     def __init__(self, seed=None, perks=None):
-        self.seed = seed if seed is not None else random.randrange(1, 1 << 30)
+        # Saved seeds must be numeric: the weather forecast derives from
+        # `seed * <prime>` arithmetic, so a junky or missing value falls back
+        # to a fresh random seed rather than crashing later in `twist_id`.
+        try:
+            self.seed = int(seed)
+        except (TypeError, ValueError):
+            self.seed = random.randrange(1, 1 << 30)
         self.rng = random.Random(self.seed)
-        self.perks = {k: int(v) for k, v in (perks or {}).items() if k in data.PERKS}
+        if not isinstance(perks, dict):
+            perks = {}
+        self.perks = {}
+        for key, level in perks.items():
+            if key in data.PERKS and not isinstance(level, bool):
+                level = max(0, _safe_int(level))
+                if level > 0:
+                    self.perks[key] = level
 
         self.round = 1
         self.phase = "packs"
@@ -2050,55 +2091,93 @@ class Run:
 
     @classmethod
     def from_dict(cls, d):
+        """Rebuild a run from its snapshot, tolerating missing or junky fields.
+
+        run.json is player-editable JSON and older builds wrote other shapes,
+        so every field is coerced defensively: one bad value costs that field,
+        not the run. (`load_profile` in save.py holds the same contract.)
+        """
         run = cls(seed=d.get("seed"), perks=d.get("perks"))
         rng = d.get("rng")
-        if rng:
-            run.rng.setstate((rng[0], tuple(rng[1]), rng[2]))
-        run.round = max(1, int(d.get("round", 1)))
-        phase = d.get("phase", "packs")
-        run.phase = phase if phase in ("packs", "shop", "summary") else "packs"
-        run.money = int(d.get("money", 0))
-        run.seeds = {k: int(v) for k, v in d.get("seeds", {}).items() if k in data.PLANTS and v > 0}
-        run.packs = [k for k in d.get("packs", []) if k in data.PACKS]
-        plots = [Plot.from_dict(p) for p in d.get("plots", [])]
+        if isinstance(rng, (list, tuple)) and len(rng) == 3:
+            try:
+                run.rng.setstate((int(rng[0]), tuple(int(x) for x in rng[1]), rng[2]))
+            except (TypeError, ValueError):
+                # The dice state could not be restored; the run continues on
+                # its fresh seed-derived state, so a forecast may shift once.
+                pass
+        run.round = max(1, _safe_int(d.get("round", 1), 1))
+        saved_phase = d.get("phase", "packs")
+        run.phase = saved_phase if saved_phase in ("packs", "shop", "summary") else "packs"
+        run.money = max(0, _safe_int(d.get("money", 0)))
+        raw_seeds = d.get("seeds", {})
+        run.seeds = (
+            {k: n for k, n in ((k, _safe_int(v)) for k, v in raw_seeds.items())
+             if k in data.PLANTS and n > 0}
+            if isinstance(raw_seeds, dict) else {}
+        )
+        packs = d.get("packs", [])
+        run.packs = [k for k in packs if k in data.PACKS] if isinstance(packs, list) else []
+        plots = [Plot.from_dict(p) for p in d.get("plots", []) if isinstance(p, dict)]
         if plots:
             run.plots = plots[:MAX_PLOTS]
-        run.plots_bought = int(d.get("plots_bought", run.plots_bought))
-        cellar = [Plot.from_dict(p) for p in d.get("cellar_plots", [])]
+        run.plots_bought = max(0, _safe_int(d.get("plots_bought", run.plots_bought), run.plots_bought))
+        cellar = [Plot.from_dict(p) for p in d.get("cellar_plots", []) if isinstance(p, dict)]
         if cellar:
             run.cellar_plots = cellar[:MAX_PLOTS]
         run.cellar_unlocked = bool(d.get("cellar_unlocked", False))
-        run.relics = [r for r in d.get("relics", []) if r in data.RELICS][:run.relic_slots()]
-        run.mastery = {k: int(v) for k, v in d.get("mastery", {}).items() if k in data.PLANTS}
-        run.counters = {k: int(v) for k, v in d.get("counters", {}).items()}
-        run.shop_offers = [r if r in data.RELICS else None for r in d.get("shop_offers", [])]
+        relics = d.get("relics", [])
+        run.relics = ([r for r in relics if r in data.RELICS][:run.relic_slots()]
+                      if isinstance(relics, list) else [])
+        raw_mastery = d.get("mastery", {})
+        run.mastery = (
+            {k: max(0, _safe_int(v)) for k, v in raw_mastery.items()
+             if k in data.PLANTS and not isinstance(v, bool) and _safe_int(v) > 0}
+            if isinstance(raw_mastery, dict) else {}
+        )
+        raw_counters = d.get("counters", {})
+        run.counters = (
+            {str(k): max(0, _safe_int(v)) for k, v in raw_counters.items()
+             if not isinstance(v, bool)}
+            if isinstance(raw_counters, dict) else run.counters
+        )
+        offers = d.get("shop_offers", [])
+        run.shop_offers = (
+            [r if r in data.RELICS else None for r in offers]
+            if isinstance(offers, list) else []
+        )
         run.free_offer = d.get("free_offer")
-        if not isinstance(run.free_offer, int) or not (0 <= run.free_offer < len(run.shop_offers)) \
+        if not isinstance(run.free_offer, int) or isinstance(run.free_offer, bool) \
+                or not (0 <= run.free_offer < len(run.shop_offers)) \
                 or run.shop_offers[run.free_offer] is None:
             run.free_offer = None
-        run.bill_waivers = int(d.get("bill_waivers", 1 if run.perk("insurance") else 0))
+        default_waivers = 1 if run.perk("insurance") else 0
+        run.bill_waivers = max(0, _safe_int(d.get("bill_waivers", default_waivers), default_waivers))
         run.insurance_used = bool(d.get("insurance_used", False))
         run.stock_species = d.get("stock_species")
         if run.stock_species not in data.PLANTS:
             run.stock_species = None
-        run.discovered_crossbreeds = {
-            cid for cid in d.get("crossbreeds_found", []) if cid in data.CROSSBREEDS
-        }
-        run.capsule_timer = float(d.get("capsule_timer", 0.0))
-        run.capsule_income = int(d.get("capsule_income", 0))
-        run.owl_timer = float(d.get("owl_timer", 0.0))
+        found = d.get("crossbreeds_found", [])
+        run.discovered_crossbreeds = (
+            {cid for cid in found if cid in data.CROSSBREEDS}
+            if isinstance(found, list) else set()
+        )
+        run.capsule_timer = max(0.0, _safe_float(d.get("capsule_timer", 0.0)))
+        run.capsule_income = max(0, _safe_int(d.get("capsule_income", 0)))
+        run.owl_timer = max(0.0, _safe_float(d.get("owl_timer", 0.0)))
         run.snail_bitten = bool(d.get("snail_bitten", False))
         # Story beats already played this run, so a reload does not repeat Moss.
-        run.story_beats = [str(b) for b in d.get("story_beats", []) if isinstance(b, str)]
-        run.rerolls = int(d.get("rerolls", 0))
-        run.quotas_paid = int(d.get("quotas_paid", 0))
-        run.total_earned = int(d.get("total_earned", 0))
+        beats = d.get("story_beats", [])
+        run.story_beats = [str(b) for b in beats if isinstance(b, str)] if isinstance(beats, list) else []
+        run.rerolls = max(0, _safe_int(d.get("rerolls", 0)))
+        run.quotas_paid = max(0, _safe_int(d.get("quotas_paid", 0)))
+        run.total_earned = max(0, _safe_int(d.get("total_earned", 0)))
         run.won = bool(d.get("won", False))
         run.dead = bool(d.get("dead", False))
         run.endless = bool(d.get("endless", False))
         run.retired = bool(d.get("retired", False))
-        run.pending_bill = int(d.get("pending_bill", 0))
-        run.heirlooms_spent = int(d.get("heirlooms_spent", 0))
+        run.pending_bill = max(0, _safe_int(d.get("pending_bill", 0)))
+        run.heirlooms_spent = max(0, _safe_int(d.get("heirlooms_spent", 0)))
         saved_summary = d.get("last_summary")
         if isinstance(saved_summary, dict):
             run.last_summary = dict(saved_summary)
@@ -2119,6 +2198,20 @@ class Run:
                     except (TypeError, ValueError):
                         pass
         run._relic_lvls = {rid: run.relic_level(rid) for rid in run.relics}
+        if saved_phase not in ("packs", "shop", "summary"):
+            # The snapshot was taken mid-round (older builds saved during a
+            # round, and a crash could too). The reload contract is that the
+            # round restarts on the packs screen - but planting already spent
+            # the seeds, so hand every planted crop back as a seed first,
+            # crediting mutants to their base plant (a seed was spent on the
+            # base; mutant seeds are never sold or granted). Without this,
+            # the crops would be neither crops nor seeds once the plots are
+            # cleared below.
+            for group in (run.plots, run.cellar_plots):
+                for p in group:
+                    if p.species:
+                        base = data.PLANTS[p.species].get("base") or p.species
+                        run.seeds[base] = run.seeds.get(base, 0) + 1
         for group in (run.plots, run.cellar_plots):
             for p in group:
                 p.clear()

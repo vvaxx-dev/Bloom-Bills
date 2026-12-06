@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bloom-and-bills"
+version = "1.0.0"
+description = "A compact gardening economy game: grow crops against a clock, pay eight escalating bills, and carry permanent heirlooms into future runs."
+readme = "README.md"
+# pygame-ce 2.5 requires Python 3.10+, and it is the only runtime dependency.
+requires-python = ">=3.10"
+license = {text = "MIT"}
+keywords = ["pygame", "game", "roguelike", "gardening"]
+dependencies = ["pygame-ce>=2.5"]
+
+[project.scripts]
+bloom-bills = "bloom_bills.main:main"
+
+[tool.setuptools.packages.find]
+include = ["bloom_bills*"]
+
+[tool.pytest.ini_options]
+# The tests live inside the package and use relative imports, so pytest must
+# treat bloom_bills as a package (it does: the name is a valid identifier).
+testpaths = ["bloom_bills"]
+python_files = ["test_*.py"]

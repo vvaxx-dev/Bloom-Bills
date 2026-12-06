@@ -7,7 +7,7 @@ A compact gardening economy game: grow crops against a clock, pay eight escalati
 | System | Current value |
 | --- | --- |
 | Canvas | 320×180 internal resolution, integer-scaled 6× by default; 2×–8× in Settings, borderless by default |
-| Runtime | About 16,500 lines of Python across 29 files (including four test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5` |
+| Runtime | About 17,000 lines of Python in the `bloom_bills` package across 30 files (including five test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5`, which needs Python 3.10+ |
 | Round clock | 45 seconds for rounds 1–3; the base drops 2 seconds per round from round 4 to a 30-second floor, then weather/relics can add or remove time, with a 10-second minimum |
 | Starting position | $15, 4 surface plots, and 2 free packs of 3 seeds each |
 | Bills | Rounds 3, 6, 9 … 24; `300 × 5^(bill-1)`, so the eighth is **$23,437,500** |
@@ -18,17 +18,17 @@ A compact gardening economy game: grow crops against a clock, pay eight escalati
 
 ```sh
 pip install -r requirements.txt
-python3 main.py
+python3 -m bloom_bills.main
 ```
 
-`main.py` bootstraps the hyphenated repository directory when run as a plain script; tools and tests can import the package as `Bloom-Bills` from the parent directory.
+All of the Python lives in the `bloom_bills` package — the repository directory itself contains a hyphen, which is not a valid Python package name, so the importable code sits one level down. `python3 bloom_bills/main.py` also works (its bootstrap registers the repository root on `sys.path`), and `pip install -e .` installs the game with a `bloom-bills` launcher command.
 
 ## Saves, settings, and debug keys
 
-`save.py` writes two JSON files with atomic temp-file replacement:
+`save.py` writes two JSON files with atomic temp-file replacement (the bytes are flushed and fsynced before the rename, so a crash mid-write cannot publish a truncated save):
 
 - `profile.json` — banked heirlooms, purchased perk levels, best round, settings, harvest milestones, discovered crossbreeds, and completed tutorial stages.
-- `run.json` — the active run snapshot, including RNG state so forecasts stay stable after a reload, plus any crossbreeds discovered this run (merged into `profile.json` when the run ends, and written there the moment one drops).
+- `run.json` — the active run snapshot, including RNG state so forecasts stay stable after a reload, plus any crossbreeds discovered this run (merged into `profile.json` when the run ends, and written there the moment one drops). The snapshot is only ever written between rounds (`packs`, `shop`, `summary`) — never mid-round, because reloading resets a live round to the packs screen and a mid-round snapshot would destroy the seeds its planted crops were grown from. Closing the window saves the same between-round states the pause menu's QUIT does.
 
 `paths.py` resolves the save directory as:
 
@@ -81,7 +81,7 @@ Weather is deterministic from the run seed and round number, so a forecast never
 | Short Days | −20 seconds from the round |
 | Frost | Desert-tagged seeds cannot be planted on the surface |
 | Blight | One random surface plant withers at halfway |
-| Weeds | Every 12 seconds an empty surface plot sprouts weeds; weeds block planting and cost $6 each at the buzzer |
+| Weeds | Every 12 seconds an empty surface plot sprouts weeds; weeds block planting and cost $6 × round each at the buzzer |
 | Aphids | Every 7 seconds a colony settles on one surface crop and halves its harvest; watering that plot washes them off |
 
 Every twist has a short HUD line. Banners, forecasts, toasts, and tooltips measure, wrap, hard-break, or trim text to the canvas; toasts are capped at two lines and tooltips are clamped to the screen.
@@ -105,7 +105,7 @@ Four twists mark the soil instead of retuning the whole round, so they are read 
 | --- | --- | --- | --- |
 | Disease | one new case every 15s, spread rolls every 6s | growth ×0.55, harvest ×0.6, sale ×0.6; each sick crop can infect a *planted* neighbour | the shovel: digging a sick crop clears the plot to bare, uninfected soil |
 | Meteor Shower | one strike every 10s | 45% chance the plot is flattened outright, otherwise the crop is rewritten as a mutation and turns **starlit** | `starlit` multiplies harvest and sale by **1.5 after all other maths**; a strike on bare soil leaves stardust for your next seed there |
-| Weeds | every 12s | an empty plot is taken; 45% of the time it instead seeds a neighbour of an existing weed | dig it out (no confirmation, no cost) or pay $6 per patch at the buzzer; planting is refused until the soil is clear |
+| Weeds | every 12s | an empty plot is taken; 45% of the time it instead seeds a neighbour of an existing weed | dig it out (no confirmation, no cost) or pay $6 × round per patch at the buzzer; planting is refused until the soil is clear |
 | Aphids | every 7s | one crop's harvest is halved and its end-of-round sale is ×0.7 | water the plot — any watering, including Rain and the Hired Gardener, washes the colony off |
 
 Disease spreads plot-to-plot and never across a gap, and each sick plot rolls **once** per contagion tick against a single random neighbour, so one case cannot cascade down a row in one frame. Sulphur Duster softens all three disease penalties by `sick_relief` and halves the spread chance; Lightning Rod removes the meteor's destroy branch, leaving only the upside. Weeds and stardust both live on *empty* plots, so they compete: a meteor that lands on a weedy plot burns the weed and leaves nothing behind.
@@ -132,8 +132,8 @@ Crystal Bloom appears only in Rare Packs. Golden Orchid appears in Garden, Golde
 ## Plants with special rules
 
 - **Mutations.** Once a plot reaches its threshold of 2–5 harvests, depending on the base grow time, every harvest from then on has a 10% chance to mutate. Mutant yield/sell multipliers range from 1.8× to 4× and grow-time multipliers from 0.7× to 1.7×; some mutants also add flat harvest bonuses. Golden Sunflower triples value but takes 50% longer to grow. Mycelium and Crystal Bloom never mutate; the other 23 base plants have at least one mutant form. Mutagen gives seeds a 25% chance to sprout already mutated and adds 20% to mutant harvest multipliers. Cursed mutations retain upkeep and auras.
-- **Cursed plants.** Devil's Ivy pays well and charges $60 upkeep at the end of each round. Widow's Bloom halves every non-cursed harvest on either board while it is planted.
-- **The cellar.** A $250 shop unlock adds four plots. It accepts nocturnal plants and fungi, so Mycelium can be planted either upstairs or below. Cellar crops grow at 0.75× speed without watering and are spared most surface-only boss effects, but they still need harvesting unless Auto Harvest is enabled.
+- **Cursed plants.** Devil's Ivy pays well and charges $60 × current-round upkeep at the end of each round. Widow's Bloom halves every non-cursed harvest on either board while it is planted.
+- **The cellar.** The **DIG** button on the round screen unlocks it for $250 and adds four plots; once the surface garden is full at twelve, the shop's plot purchase extends the cellar instead of the surface. It accepts nocturnal plants and fungi, so Mycelium can be planted either upstairs or below. Cellar crops grow at 0.75× speed without watering and are spared most surface-only boss effects, but they still need harvesting unless Auto Harvest is enabled.
 - **Mycelium.** Connected Mycelium forms one patch; each extra member adds 12% to the whole patch's harvest multiplier. Harvesting any Mycelium in the patch has a 1-in-20 chance to spread into an empty orthogonal plot, and a shared creep meter guarantees another spread every 20 seconds of active round time while there is somewhere to go. Each board's mycelium expansion is capped at three new plots per round, and the front grows from the patch's outer edge so harvesting the original plot never stalls it.
 - **Venus Flytrap.** Pays little on its own, but each harvest of another crop on either board adds $2 to each Flytrap's next bite. An ambient critter wandering near a Flytrap adds $3 to that Flytrap's next base harvest, with a short cooldown. Its Man-Eater mutation eats one orthogonal neighbour before it is paid and keeps half that plant's base yield.
 - **Four-Leaf Clover.** Pays nothing itself. Each harvest of the clover has a 25% chance to multiply one neighbouring paying plant's base harvest by 1.5 for the rest of the round. Its only mutation, Five-Leaf Clover, uses a 50% chance for 2× instead.
@@ -267,7 +267,7 @@ Everything else is a hint in text the player is already reading: a `lore` line o
 
 ## The code and the art
 
-The code is split by responsibility, with `pygame-ce` as the only runtime dependency:
+The code is split by responsibility, with `pygame-ce` as the only runtime dependency. Every module below lives in the `bloom_bills` package:
 
 - `app.py` owns the 60 FPS loop, event dispatch, 320×180 canvas, window scaling, toasts, modals, and scene switching.
 - `state.py` is the headless simulation: plots, growth, harvesting, weather, relics, bills, serialization. It imports no pygame, only `math`, `random`, and the local `data`/`settings` modules.
@@ -286,25 +286,29 @@ All sprite art is generated at runtime from character grids in `sprites_data.py`
 To inspect sprites without starting the game:
 
 ```sh
-python3 preview_sprites.py daisy sunflower_gold time_capsule --png sheet.png --scale 4
+python3 -m bloom_bills.preview_sprites daisy sunflower_gold time_capsule --png sheet.png --scale 4
 ```
 
 With no sprite names it shows every grid. The live window watches `sprites_data.py` and `data.py`, redraws when either file changes, toggles a pixel grid with G, scrolls with the wheel or arrow keys, and closes with Esc. Each sprite is drawn at 2× on soil and 1× on a panel. Regular sprites share one tight grid; art much larger than a 12×12 tile, such as Moss's 96×156 portrait, gets its own labelled rows at the bottom so it does not spread the rest of the sheet apart. Jagged rows, unknown palette keys, and non-12×12 grids are flagged in the preview.
 
 ## Tests
 
-From the directory *above* the repository:
+From the repository root, with `pygame-ce` and `pytest` installed:
 
 ```sh
-cd ..   # the parent of this directory, so the package name resolves
-PYTHONPATH=. SDL_VIDEODRIVER=dummy python3 -m unittest \
-    Bloom-Bills.test_balance Bloom-Bills.test_new_mechanics Bloom-Bills.test_tutorial \
-    Bloom-Bills.test_crossbreeding
+pip install pygame-ce pytest
+python3 -m pytest
 ```
 
-The package is this directory itself, so run the tests from its parent: `discover` needs `-s Bloom-Bills -t .`, and importing `Bloom-Bills.test_*` needs the parent on `PYTHONPATH`. From inside the directory the relative imports fail.
+Or with plain unittest, also from the repository root:
 
-That runs **302 tests**: 216 in `test_balance.py` (economy, mechanics, hazards, dialogue, art, and layout), 47 UI/art/index tests, 10 tutorial tests, and 29 crossbreeding tests. They cover bill and price ladders, save/load, weather and boss effects, mutations, packs, seed resale, relic and heirloom effects, plant pairings, sprite coverage and sheet layout, text fitting, the Garden Index, heirloom paging, flytrap critter feeding, the bill-waiver summary UI, crossbreed recipes/adjacency/weather gates/discovery, and rarity ordering of every catalogue. The hazard classes hold the contract that each one is *answerable* — the shovel cures and leaves clean soil, a gap blocks contagion, weeds block soil rather than crops, one watering clears a colony, and every penalty has a relic that answers it. The dialogue classes pin that a beat plays once, on the right screen, in the right save file, and that no story or lore line can change a number. UI tests need `pygame-ce`; `SDL_VIDEODRIVER=dummy` lets them run headless.
+```sh
+SDL_VIDEODRIVER=dummy python3 -m unittest discover -s bloom_bills -t .
+```
+
+The tests live inside the `bloom_bills` package and use relative imports, so the suite runs from the repository root with no `PYTHONPATH` choreography. (The repository directory itself is named `Bloom-Bills`, and a hyphen is not a valid Python package name — which is exactly why the code sits in the `bloom_bills/` subpackage: pytest refuses to collect a package whose directory name fails `str.isidentifier()`, so no shim or conftest can make the flat layout collectable.) `pyproject.toml` carries the pytest config and the packaging metadata; `pip install -e .` makes `pytest`, the `bloom-bills` launcher, and `import bloom_bills` all work from anywhere. `.github/workflows/ci.yml` runs the same pytest command on Python 3.10, 3.12, and 3.14.
+
+That runs **328 tests**: 232 in `test_balance.py` (economy, mechanics, hazards, dialogue, art, and layout), 47 UI/art/index tests, 10 tutorial tests, 29 crossbreeding tests, and 10 formatting tests. They cover bill and price ladders including the endless 6× ladder, save/load and the save-path derivation, reload contracts (a mid-round snapshot refunds its planted seeds; one junky field never costs the run), weather and boss effects, mutations, packs, seed resale, relic and heirloom effects, plant pairings, sprite coverage and sheet layout, text fitting and the currency/clock formatters, the Garden Index, heirloom paging, flytrap critter feeding, the bill-waiver summary UI, crossbreed recipes/adjacency/weather gates/discovery, and rarity ordering of every catalogue. The hazard classes hold the contract that each one is *answerable* — the shovel cures and leaves clean soil, a gap blocks contagion, weeds block soil rather than crops, one watering clears a colony, and every penalty has a relic that answers it. The dialogue classes pin that a beat plays once, on the right screen, in the right save file, and that no story or lore line can change a number. UI tests need `pygame-ce`; `SDL_VIDEODRIVER=dummy` lets them run headless.
 
 ## Status
 

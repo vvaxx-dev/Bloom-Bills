@@ -300,7 +300,17 @@ class App:
             self.start_tutorial(self.scene_name)
 
     def save_run(self):
-        if self.run and not self.run.dead:
+        """Persist the active run, but never a mid-round snapshot.
+
+        A mid-round snapshot is lossy by contract: reloading resets the round
+        to the packs screen, and the plots in such a snapshot cannot survive
+        that (they would have to be cleared, silently destroying the seeds
+        their planting spent). So the run file only ever holds packs, shop,
+        summary, or victory states - the pause and quit flows already promise
+        the player exactly that. Mid-round purchases such as the cellar stay
+        in memory and are saved with the round-end summary.
+        """
+        if self.run and not self.run.dead and self.run.phase != "round":
             self.saves.save_run(self.run.to_dict())
 
     def after_round(self):
@@ -425,6 +435,11 @@ class App:
     def tick(self, dt):
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT:
+                # Closing the window saves between-round progress exactly like
+                # the pause menu's QUIT does; a live round resets to packs by
+                # contract, and `save_run` skips mid-round phases on its own.
+                if self.run and self.run.phase in ("packs", "shop", "summary"):
+                    self.save_run()
                 self.quit()
             elif ev.type == pygame.MOUSEMOTION:
                 self.mouse = self.to_canvas(ev.pos)

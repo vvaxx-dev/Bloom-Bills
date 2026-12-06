@@ -1,6 +1,7 @@
 venv/
 .venv/
 __pycache__/
+.pytest_cache/
 *.py[cod]
 
 # Local runtime and save data
@@ -10,3 +11,8 @@ player.json
 run.json
 profile.json
 BloomAndBills/
+
+# Build artifacts
+*.egg-info/
+dist/
+build/

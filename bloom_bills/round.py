@@ -1,6 +1,5 @@
 """Live growing round screen: planting, watering, shoveling, cellar toggle, and relic sidebar."""
 
-import math
 import pygame
 
 from . import ambient, data, gfx
@@ -9,7 +8,7 @@ from .gfx import Button
 from .scene import Scene, draw_topbar
 from .settings import (
     ACCENT, APHID, BAD, BG, CANVAS_H, CANVAS_W, CELLAR_PRICE, COLS, DIM, GOOD,
-    MAX_PLOTS, MYCELIUM_CREEP_TIME, PANEL_DARK, PANEL_LIGHT, SICK, SICK_SOIL, SOIL,
+    MAX_PLOTS, MYCELIUM_CREEP_TIME, PANEL_DARK, SICK, SICK_SOIL, SOIL,
     SOIL_DARK, STARDUST, STARDUST_SOIL, TEXT, WATER, WEED, WEED_FEE,
 )
 
@@ -147,7 +146,9 @@ class RoundScene(Scene):
         if not run.cellar_unlocked:
             if run.buy_cellar():
                 self.app.toast("THE CELLAR IS OPEN! NO WATER, NO WEATHER.", 3.0)
-                self.app.save_run()
+                # No save here: a live round is never snapshotted. The
+                # purchase rides in memory and is written with the round-end
+                # summary; quitting mid-round instead rewinds it with the rest.
             else:
                 self.app.toast("DIGGING COSTS $%d" % CELLAR_PRICE)
             self.cellar_btn.label = "CELLAR (TAB)" if run.cellar_unlocked else "DIG $%d" % CELLAR_PRICE

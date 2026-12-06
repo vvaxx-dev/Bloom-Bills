@@ -8,7 +8,7 @@ from . import gfx
 from .formatting import fmt
 from .gfx import Button
 from .scene import Scene, draw_topbar
-from .settings import ACCENT, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT
+from .settings import ACCENT, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT
 
 
 class VictoryScene(Scene):

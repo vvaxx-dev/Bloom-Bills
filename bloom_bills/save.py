@@ -1,6 +1,7 @@
 """Persistent profile and mid-run save management using atomic temp-file writes."""
 
 import json
+import os
 
 from .paths import save_dir
 
@@ -13,9 +14,19 @@ PROFILE_DEFAULT = {
 
 
 def _atomic_write(path, payload):
-    """Write JSON to a sibling .tmp file and replace atomically to prevent partial saves."""
+    """Write JSON to a sibling .tmp file and replace atomically to prevent partial saves.
+
+    The data is flushed and fsynced before the rename, not just buffered: the
+    rename is only atomic if the bytes it publishes are already on disk, and
+    an OS crash (or power cut) right after the swap would otherwise leave a
+    zero-length or truncated save that reads as corrupt. On directory-level
+    durability, see the note in `paths.save_dir`.
+    """
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
     tmp.replace(path)
 
 
