@@ -30,7 +30,12 @@ from .app import App
 
 
 def main():
-    App().main_loop()
+    try:
+        App().main_loop()
+    except OSError as exc:
+        print("Bloom & Bills could not access its save folder. "
+              "Check permissions and free space: %s" % exc, file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

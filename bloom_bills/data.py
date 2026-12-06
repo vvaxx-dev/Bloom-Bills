@@ -1030,8 +1030,8 @@ def perk_text(key, level):
 def bill_for_quota(k):
     """Target cash owed on the k-th bill (5x through quota 8, then 6x in endless play)."""
     if k <= 8:
-        return int(round(300 * 5.0 ** (k - 1)))
-    return int(round(300 * 5.0 ** 7 * 6.0 ** (k - 8)))
+        return 300 * 5 ** (k - 1)
+    return 300 * 5 ** 7 * 6 ** (k - 8)
 
 
 def season_index(rnd):

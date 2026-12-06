@@ -1,5 +1,7 @@
 """Compact currency and countdown formatting for low-resolution UI panels."""
 
+import math
+
 SUFFIXES = ["", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"]
 
 
@@ -23,5 +25,5 @@ def fmt(n):
 
 def clock(seconds):
     """Format remaining seconds as M:SS, rounding fractional seconds up so 0:00 means expired."""
-    seconds = max(0, int(seconds + 0.999))
+    seconds = max(0, math.ceil(seconds))
     return "%d:%02d" % (seconds // 60, seconds % 60)

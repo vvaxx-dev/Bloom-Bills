@@ -1,5 +1,6 @@
 """Top-level Pygame application: window scaling, scene transitions, modal stack, and run lifecycle."""
 
+import copy
 import os
 import sys
 from pathlib import Path
@@ -53,6 +54,7 @@ class App:
         self.dialogue_modal = None
         self.mouse = (0, 0)
         self.running = True
+        self.save_error = None
         self.toasts = []
         self.last_result = None
         self.debug = os.environ.get("BLOOM_DEBUG") == "1"
@@ -269,15 +271,15 @@ class App:
         saved = self.saves.load_run()
         if not saved:
             return self.new_run()
-        try:
-            self.run = Run.from_dict(saved)
-        except Exception:
-            # A run snapshot that will not parse cannot be continued: move it
-            # aside and start fresh instead of crashing on Continue every time.
-            if self.saves.run_path.exists():
-                backup = self.saves.run_path.with_name(self.saves.run_path.name + ".bak")
-                self.saves.run_path.replace(backup)
-            return self.new_run()
+        # Unexpected programming errors must not be mistaken for corruption or
+        # silently replace a player's run with a new one.
+        self.run = Run.from_dict(saved)
+        if self.run.run_id in self.profile.get("completed_runs", []):
+            self.saves.clear_run()
+            self.run = None
+            self.goto("title")
+            self.toast("RUN ALREADY COMPLETED AND CREDITED")
+            return
         # Apply any permanent perks bought on the Heirloom Shelf while the run was parked.
         changed = False
         for key, target_lv in self.profile.get("perks", {}).items():
@@ -325,30 +327,36 @@ class App:
     def finish_run(self):
         """Credit earned heirlooms, merge lifetime stats into profile.json, and clear run.json."""
         run = self.run
-        profile = self.profile
+        profile = copy.deepcopy(self.profile)
         gain = run.heirloom_reward()
         new_best = run.round > profile["best_round"]
-        profile["heirlooms"] += gain
-        merged_perks = dict(profile.get("perks", {}))
-        for key, lv in run.perks.items():
-            merged_perks[key] = max(int(merged_perks.get(key, 0)), int(lv))
-        profile["perks"] = merged_perks
-        profile["best_round"] = max(profile["best_round"], run.round)
-        profile["runs"] += 1
-        if run.won:
-            profile["wins"] += 1
-        harvested = dict(profile.get("harvested", {}))
-        for sid, count in run.mastery.items():
-            harvested[sid] = harvested.get(sid, 0) + int(count)
-        profile["harvested"] = harvested
-        from . import data as _data
+        completed = profile.setdefault("completed_runs", [])
+        if run.run_id not in completed:
+            completed.append(run.run_id)
+            profile["heirlooms"] += gain
+            merged_perks = dict(profile.get("perks", {}))
+            for key, lv in run.perks.items():
+                merged_perks[key] = max(int(merged_perks.get(key, 0)), int(lv))
+            profile["perks"] = merged_perks
+            profile["best_round"] = max(profile["best_round"], run.round)
+            profile["runs"] += 1
+            if run.won:
+                profile["wins"] += 1
+            harvested = dict(profile.get("harvested", {}))
+            for sid, count in run.mastery.items():
+                harvested[sid] = harvested.get(sid, 0) + int(count)
+            profile["harvested"] = harvested
+            from . import data as _data
 
-        discovered = set(profile.get("discovered_crossbreeds", []))
-        discovered.update(getattr(run, "discovered_crossbreeds", set()))
-        # Anything already harvested (e.g. from an older save) is no mystery.
-        discovered.update(sid for sid, n in harvested.items() if n and sid in _data.CROSSBREEDS)
-        profile["discovered_crossbreeds"] = sorted(discovered)
-        self.saves.save_profile(profile)
+            discovered = set(profile.get("discovered_crossbreeds", []))
+            discovered.update(getattr(run, "discovered_crossbreeds", set()))
+            # Anything already harvested (e.g. from an older save) is no mystery.
+            discovered.update(sid for sid, n in harvested.items() if n and sid in _data.CROSSBREEDS)
+            profile["discovered_crossbreeds"] = sorted(discovered)
+            self.saves.save_profile(profile)
+            self.profile.clear()
+            self.profile.update(profile)
+            self.settings_cfg = self.profile["settings"]
         self.saves.clear_run()
         s = run.last_summary or {}
         self.last_result = {
@@ -432,7 +440,71 @@ class App:
             return "shovel"
         return "cursor"
 
+    def _save_error_screen(self):
+        """Pause on an I/O error without discarding the in-memory game."""
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                self.quit()
+            elif ev.type == pygame.KEYDOWN:
+                if ev.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    self.retry_saves()
+                elif ev.key == pygame.K_ESCAPE:
+                    self.quit()
+            elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                pos = self.to_canvas(ev.pos)
+                if gfx.inside(pos, (35, 140, 115, 20)):
+                    self.retry_saves()
+                elif gfx.inside(pos, (170, 140, 115, 20)):
+                    self.quit()
+        if not self.save_error:
+            return
+        self.canvas.fill(PANEL_DARK)
+        gfx.draw_text(self.canvas, "SAVE ERROR", CANVAS_W // 2, 15, TEXT, scale=2, align="center")
+        lines = gfx.wrap("CHECK SAVE FOLDER PERMISSIONS AND FREE SPACE. "
+                         "CHANGES MAY NOT BE SAVED. FIX THE PROBLEM THEN RETRY.", CANVAS_W - 24)
+        for i, line in enumerate(lines):
+            gfx.draw_text(self.canvas, line, 12, 42 + i * 8, TEXT)
+        detail = gfx.wrap(str(self.save_error), CANVAS_W - 24)
+        for i, line in enumerate(detail[:4]):
+            gfx.draw_text(self.canvas, line, 12, 82 + i * 8, TEXT)
+        from .gfx import Button
+        Button(35, 140, 115, 20, "RETRY", self.retry_saves).draw(self.canvas, (-1, -1))
+        Button(170, 140, 115, 20, "QUIT UNSAVED", self.quit).draw(self.canvas, (-1, -1))
+        self.mouse = self.to_canvas(pygame.mouse.get_pos())
+        gfx.draw_cursor(self.canvas, self.mouse)
+        self.present()
+
+    def retry_saves(self):
+        """Retry persistence and restore a safe scene after interrupted I/O."""
+        try:
+            self.saves.save_profile(self.profile)
+            if self.run and (self.run.dead or self.run.retired):
+                self.finish_run()
+                self.goto("gameover")
+            elif self.run:
+                self.save_run()
+                phase = self.run.phase
+                target = ("victory" if phase == "summary" and self.run.won
+                          and not self.run.endless and not self.run.retired else phase)
+                if target in ("packs", "shop", "summary", "victory"):
+                    if self.scene_name != "index" and (self.scene_name != target or target == "summary"):
+                        self.goto(target)
+                        if target in TUTORIAL_STAGES:
+                            self.start_tutorial(target)
+                    elif self.scene_name == target and hasattr(self.scene, "refresh"):
+                        self.scene.refresh()
+            elif self.scene_name == "title":
+                self.goto("title")
+        except OSError as exc:
+            self.save_error = exc
+            print("Bloom & Bills save error:", exc, file=sys.stderr)
+            return
+        self.save_error = None
+
     def tick(self, dt):
+        if self.save_error:
+            self._save_error_screen()
+            return
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT:
                 # Closing the window saves between-round progress exactly like
@@ -486,7 +558,11 @@ class App:
     def main_loop(self):
         while self.running:
             dt = min(self.clock.tick(FPS) / 1000.0, 0.1)
-            self.tick(dt)
+            try:
+                self.tick(dt)
+            except OSError as exc:
+                self.save_error = exc
+                print("Bloom & Bills save error:", exc, file=sys.stderr)
         pygame.quit()
 
 

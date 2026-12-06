@@ -14,9 +14,9 @@ TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 class SummaryScene(Scene):
     def on_enter(self):
         summary = self.run.last_summary or {}
-        pending = bool(summary.get("pending_bill")) or bool(self.run.pending_bill)
+        pending = bool(self.run.pending_bill)
         if pending:
-            bill = summary.get("bill", self.run.pending_bill)
+            bill = self.run.pending_bill
             can_pay = self.run.money >= bill or getattr(self.run, "bill_waivers", 0) > 0
             label = "USE WAIVER" if self.run.money < bill and can_pay else "PAY $%s" % fmt(bill)
             self.pay_btn = Button(58, 150, 96, 20, label, self.pay_bill, color=(70, 130, 70))
@@ -89,6 +89,8 @@ class SummaryScene(Scene):
         upkeep = int(summary.get("upkeep", 0))
         weed_fee = int(summary.get("weed_fee", 0))
         weed_count = int(summary.get("weeds", 0))
+        upkeep_assessed = int(summary.get("upkeep_assessed", upkeep))
+        weed_fee_assessed = int(summary.get("weed_fee_assessed", weed_fee))
         rate_pct = int(round(run.interest_rate() * 100))
         net = summary.get("net", harvest + sale + interest - upkeep)
 
@@ -106,16 +108,18 @@ class SummaryScene(Scene):
         gfx.draw_text(surf, "+$%s" % fmt(interest), lx + lw - 6, ry, ACCENT if interest else DIM, align="right")
         ry += 11
 
-        if upkeep > 0:
-            gfx.draw_text(surf, "CURSED UPKEEP", lx + 6, ry, BAD)
+        if upkeep_assessed > 0:
+            label = "CURSED PAID" if upkeep < upkeep_assessed else "CURSED UPKEEP"
+            gfx.draw_text(surf, label, lx + 6, ry, BAD)
             gfx.draw_text(surf, "-$%s" % fmt(upkeep), lx + lw - 6, ry, BAD, align="right")
             ry += 11
 
         # Lawn rent is charged per weedy patch left standing at the buzzer, and
         # it has to appear here or the money just vanishes with no explanation.
-        if weed_fee > 0:
-            gfx.draw_text(surf, "LAWN RENT (%d PATCH%s)" % (
-                weed_count, "" if weed_count == 1 else "ES"), lx + 6, ry, WEED)
+        if weed_fee_assessed > 0:
+            label = "LAWN PAID" if weed_fee < weed_fee_assessed else "LAWN RENT"
+            gfx.draw_text(surf, "%s (%d PATCH%s)" % (
+                label, weed_count, "" if weed_count == 1 else "ES"), lx + 6, ry, WEED)
             gfx.draw_text(surf, "-$%s" % fmt(weed_fee), lx + lw - 6, ry, BAD, align="right")
             ry += 11
 
@@ -135,7 +139,7 @@ class SummaryScene(Scene):
         gfx.draw_text(surf, "+%d" % run.heirloom_reward(), lx + lw - 6, ly + lh - 14, ACCENT, align="right")
 
         rx, ry0, rw, rh = 163, 20, 151, 124
-        pending = bool(summary.get("pending_bill")) or bool(run.pending_bill)
+        pending = bool(run.pending_bill)
         gfx.panel(surf, rx, ry0, rw, rh, "BILL COLLECTOR" if pending else "QUOTA & NEXT ROUND", fill=(38, 33, 58))
 
         bp = run.bill_progress()
@@ -150,11 +154,11 @@ class SummaryScene(Scene):
             gfx.rect(surf, pcol, px, ry0 + 25, 14, 4)
 
         if pending:
-            bill = summary.get("bill", run.pending_bill)
+            bill = run.pending_bill
             can_pay = run.money >= bill or getattr(run, "bill_waivers", 0) > 0
             if self.pay_btn is not None:
                 self.pay_btn.enabled = can_pay
-            frac = min(1.0, run.money / max(1, bill))
+            frac = 1.0 if run.money >= bill else run.money / max(1, bill)
 
             gfx.draw_text(surf, "BILL #%d DUE" % bp["quota_index"], rx + 6, ry0 + 36, BAD if not can_pay else ACCENT)
             gfx.draw_text(surf, "$%s" % fmt(bill), rx + rw - 6, ry0 + 36, BAD, align="right")
@@ -190,7 +194,7 @@ class SummaryScene(Scene):
             qr = bp["quota_round"]
             nbill = bp["bill"]
             frac = bp["fraction"]
-            pct = min(999, int(run.money * 100 / max(1, nbill)))
+            pct = min(999, run.money * 100 // max(1, nbill))
             gfx.draw_text(surf, "NEXT BILL (R%d)" % qr, rx + 6, ry0 + 36, DIM)
             gfx.draw_text(surf, "$%s" % fmt(nbill), rx + rw - 6, ry0 + 36, ACCENT, align="right")
             gfx.bar(surf, rx + 6, ry0 + 46, rw - 12, 6, frac, GOOD if frac >= 1.0 else WATER)

@@ -5,10 +5,15 @@ Imports no graphics libraries so balance tests and simulations can run without a
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
+import uuid
+from fractions import Fraction
 
 from . import data
+from .serialization import clean_nonfinite
 from .settings import (
     APHID_SALE, APHID_YIELD, BASE_FREE_PACKS, BOSS_EVERY, CELLAR_PLOTS, CELLAR_PRICE,
     CELLAR_SPEED, CLEAR_SKIES_CHANCE, COLS, CONTAGION_CHANCE, CRITTER_FEED_VALUE,
@@ -38,7 +43,7 @@ def _safe_int(value, default=0):
         return default
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -47,9 +52,24 @@ def _safe_float(value, default=0.0):
     if isinstance(value, bool):
         return default
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        result = float(value)
+        return result if math.isfinite(result) else default
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _scaled_price(base, factors):
+    """Preserve ordinary float prices; use rational arithmetic after overflow."""
+    try:
+        value = float(base)
+        for factor, power in factors:
+            value *= factor ** power
+        return int(value)
+    except OverflowError:
+        value = Fraction(str(base))
+        for factor, power in factors:
+            value *= Fraction(str(factor)) ** power
+        return int(value)
 
 
 def milestone_level(count):
@@ -130,7 +150,7 @@ class Plot:
     def from_dict(cls, d):
         """Rebuild a plot from its saved dict, tolerating missing or junky fields."""
         species = d.get("species")
-        if species not in data.PLANTS:
+        if not isinstance(species, str) or species not in data.PLANTS:
             species = None
         return cls(
             species,
@@ -157,9 +177,10 @@ class Run:
         # Saved seeds must be numeric: the weather forecast derives from
         # `seed * <prime>` arithmetic, so a junky or missing value falls back
         # to a fresh random seed rather than crashing later in `twist_id`.
+        self.run_id = uuid.uuid4().hex
         try:
             self.seed = int(seed)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             self.seed = random.randrange(1, 1 << 30)
         self.rng = random.Random(self.seed)
         if not isinstance(perks, dict):
@@ -167,7 +188,7 @@ class Run:
         self.perks = {}
         for key, level in perks.items():
             if key in data.PERKS and not isinstance(level, bool):
-                level = max(0, _safe_int(level))
+                level = min(data.PERKS[key]["max"], max(0, _safe_int(level)))
                 if level > 0:
                     self.perks[key] = level
 
@@ -488,7 +509,7 @@ class Run:
             "rounds_until": max(0, qr - self.round),
             "bill": bill,
             "money": self.money,
-            "fraction": min(1.0, self.money / bill) if bill > 0 else 1.0,
+            "fraction": (1.0 if self.money >= bill else self.money / bill) if bill > 0 else 1.0,
             "shortfall": max(0, bill - self.money),
             "quota_index": self.quota_number(qr),
             "quotas_paid": self.quotas_paid,
@@ -794,7 +815,7 @@ class Run:
         return [k for k in data.PACK_ORDER if data.PACKS[k]["unlock"] <= self.round]
 
     def pack_price(self, kind):
-        return int(data.PACKS[kind]["cost"] * PRICE_GROWTH ** (self.round - 1))
+        return _scaled_price(data.PACKS[kind]["cost"], [(PRICE_GROWTH, self.round - 1)])
 
     def draw_seed(self, kind):
         luck = self._effects_product("pack_luck") * data.PACKS[kind].get("luck", 1.0)
@@ -1825,10 +1846,21 @@ class Run:
 
         self.money += sale
         self.total_earned += sale
-        self.money = max(0, self.money - upkeep - weed_fee)
+        # A cash floor means the assessed charges can exceed what was paid.
+        # Allocate the available cash to upkeep first, then lawn rent.
+        upkeep_assessed, weed_fee_assessed = upkeep, weed_fee
+        upkeep = min(self.money, upkeep_assessed)
+        self.money -= upkeep
+        weed_fee = min(self.money, weed_fee_assessed)
+        self.money -= weed_fee
 
         rate = self.interest_rate()
-        interest = max(1, int(round(self.money * rate, 9))) if (self.money > 0 and rate > 0) else 0
+        interest = 0
+        if self.money > 0 and rate > 0:
+            try:
+                interest = max(1, int(round(self.money * rate, 9)))
+            except OverflowError:
+                interest = max(1, int(self.money * Fraction(str(rate))))
         self.money += interest
         self.total_earned += interest
         self.counters["rounds"] = self.counters.get("rounds", 0) + 1
@@ -1848,8 +1880,8 @@ class Run:
             "bill": bill,
             "paid": None,
             "money": self.money,
-            "upkeep": upkeep,
-            "weed_fee": weed_fee,
+            "upkeep": upkeep, "upkeep_assessed": upkeep_assessed,
+            "weed_fee": weed_fee, "weed_fee_assessed": weed_fee_assessed,
             "weeds": weed_count,
             "victory": False,
             "twist": self.twist_id(self.round),
@@ -1879,6 +1911,7 @@ class Run:
         self.pending_bill = 0
         if self.last_summary is None:
             self.last_summary = {}
+        self.last_summary["pending_bill"] = False
         self.last_summary["paid"] = True
         self.last_summary["waived"] = waived
         self.last_summary["money"] = self.money
@@ -1946,7 +1979,7 @@ class Run:
         rarity = data.RELICS[rid]["rarity"]
         rarity_mult = {"common": 1.0, "uncommon": 1.2, "rare": 1.45, "legendary": 1.6, "exquisite": 1.8}[rarity]
         growth = RARE_RELIC_PRICE_GROWTH if rarity in ("rare", "exquisite") else RELIC_PRICE_GROWTH
-        return int(data.RELICS[rid]["cost"] * rarity_mult * growth ** (self.round - 1) * (0.85 if self.perk("relics") >= 1 else 1.0))
+        return _scaled_price(data.RELICS[rid]["cost"] * rarity_mult, [(growth, self.round - 1), (0.85 if self.perk("relics") >= 1 else 1.0, 1)])
 
     def relic_offer_price(self, index):
         """Price of offer `index`, honouring a Lucky Penny free offer."""
@@ -1966,10 +1999,10 @@ class Run:
         """
         if paid is None:
             paid = self._relic_paid.get(rid, self.relic_price(rid))
-        return int(paid * 0.5)
+        return paid // 2
 
     def reroll_price(self):
-        return int(REROLL_BASE_PRICE * 2.0 ** self.rerolls * RELIC_PRICE_GROWTH ** (self.round - 1))
+        return _scaled_price(REROLL_BASE_PRICE, [(2.0, self.rerolls), (RELIC_PRICE_GROWTH, self.round - 1)])
 
     def reroll(self):
         price = self.reroll_price()
@@ -2039,7 +2072,7 @@ class Run:
         return True, "Sold %d %s seed%s for $%d!" % (count, name, "" if count == 1 else "s", refund), refund
 
     def plot_price(self):
-        return int(PLOT_BASE_PRICE * PLOT_PRICE_GROWTH ** self.plots_bought)
+        return _scaled_price(PLOT_BASE_PRICE, [(PLOT_PRICE_GROWTH, self.plots_bought)])
 
     def can_buy_plot(self):
         return len(self.plots) < MAX_PLOTS or len(self.cellar_plots) < MAX_PLOTS
@@ -2069,7 +2102,7 @@ class Run:
     def to_dict(self):
         version, internal, gauss = self.rng.getstate()
         return {
-            "v": 1, "seed": self.seed, "rng": [version, list(internal), gauss],
+            "v": 1, "run_id": self.run_id, "seed": self.seed, "rng": [version, list(internal), gauss],
             "perks": self.perks, "round": self.round, "phase": self.phase,
             "money": self.money, "seeds": self.seeds, "packs": self.packs,
             "plots": [p.to_dict() for p in self.plots], "plots_bought": self.plots_bought,
@@ -2098,11 +2131,23 @@ class Run:
         not the run. (`load_profile` in save.py holds the same contract.)
         """
         run = cls(seed=d.get("seed"), perks=d.get("perks"))
+        saved_id = d.get("run_id")
+        if isinstance(saved_id, str) and saved_id:
+            run.run_id = saved_id
+        else:
+            # Older snapshots need a stable identity even if the process stops
+            # after crediting the profile but before deleting the original file.
+            raw = json.dumps(d, sort_keys=True, separators=(",", ":"), default=str)
+            run.run_id = "legacy-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
         rng = d.get("rng")
         if isinstance(rng, (list, tuple)) and len(rng) == 3:
             try:
-                run.rng.setstate((int(rng[0]), tuple(int(x) for x in rng[1]), rng[2]))
-            except (TypeError, ValueError):
+                gauss = rng[2]
+                if gauss is not None and (isinstance(gauss, bool) or not isinstance(gauss, (int, float))
+                                          or not math.isfinite(gauss)):
+                    gauss = None
+                run.rng.setstate((int(rng[0]), tuple(int(x) for x in rng[1]), gauss))
+            except (TypeError, ValueError, OverflowError):
                 # The dice state could not be restored; the run continues on
                 # its fresh seed-derived state, so a forecast may shift once.
                 pass
@@ -2117,17 +2162,19 @@ class Run:
             if isinstance(raw_seeds, dict) else {}
         )
         packs = d.get("packs", [])
-        run.packs = [k for k in packs if k in data.PACKS] if isinstance(packs, list) else []
-        plots = [Plot.from_dict(p) for p in d.get("plots", []) if isinstance(p, dict)]
+        run.packs = [k for k in packs if isinstance(k, str) and k in data.PACKS] if isinstance(packs, list) else []
+        raw_plots = d.get("plots")
+        plots = [Plot.from_dict(p) for p in raw_plots if isinstance(p, dict)] if isinstance(raw_plots, list) else []
         if plots:
             run.plots = plots[:MAX_PLOTS]
         run.plots_bought = max(0, _safe_int(d.get("plots_bought", run.plots_bought), run.plots_bought))
-        cellar = [Plot.from_dict(p) for p in d.get("cellar_plots", []) if isinstance(p, dict)]
+        raw_cellar = d.get("cellar_plots")
+        cellar = [Plot.from_dict(p) for p in raw_cellar if isinstance(p, dict)] if isinstance(raw_cellar, list) else []
         if cellar:
             run.cellar_plots = cellar[:MAX_PLOTS]
         run.cellar_unlocked = bool(d.get("cellar_unlocked", False))
         relics = d.get("relics", [])
-        run.relics = ([r for r in relics if r in data.RELICS][:run.relic_slots()]
+        run.relics = ([r for r in relics if isinstance(r, str) and r in data.RELICS][:run.relic_slots()]
                       if isinstance(relics, list) else [])
         raw_mastery = d.get("mastery", {})
         run.mastery = (
@@ -2143,7 +2190,7 @@ class Run:
         )
         offers = d.get("shop_offers", [])
         run.shop_offers = (
-            [r if r in data.RELICS else None for r in offers]
+            [r if isinstance(r, str) and r in data.RELICS else None for r in offers]
             if isinstance(offers, list) else []
         )
         run.free_offer = d.get("free_offer")
@@ -2155,11 +2202,11 @@ class Run:
         run.bill_waivers = max(0, _safe_int(d.get("bill_waivers", default_waivers), default_waivers))
         run.insurance_used = bool(d.get("insurance_used", False))
         run.stock_species = d.get("stock_species")
-        if run.stock_species not in data.PLANTS:
+        if not isinstance(run.stock_species, str) or run.stock_species not in data.PLANTS:
             run.stock_species = None
         found = d.get("crossbreeds_found", [])
         run.discovered_crossbreeds = (
-            {cid for cid in found if cid in data.CROSSBREEDS}
+            {cid for cid in found if isinstance(cid, str) and cid in data.CROSSBREEDS}
             if isinstance(found, list) else set()
         )
         run.capsule_timer = max(0.0, _safe_float(d.get("capsule_timer", 0.0)))
@@ -2180,7 +2227,11 @@ class Run:
         run.heirlooms_spent = max(0, _safe_int(d.get("heirlooms_spent", 0)))
         saved_summary = d.get("last_summary")
         if isinstance(saved_summary, dict):
-            run.last_summary = dict(saved_summary)
+            run.last_summary = clean_nonfinite(saved_summary)
+            for key in ("round", "bill", "harvest", "earned", "net", "sale", "interest", "money", "upkeep", "upkeep_assessed", "weed_fee", "weed_fee_assessed", "weeds", "shortfall"):
+                if key in run.last_summary:
+                    run.last_summary[key] = _safe_int(run.last_summary[key])
+            run.last_summary["pending_bill"] = bool(run.pending_bill)
         else:
             run.last_summary = {
                 "round": run.round, "bill": run.pending_bill, "paid": None,
@@ -2195,7 +2246,7 @@ class Run:
                 if rid in data.RELICS and not isinstance(price, bool):
                     try:
                         run._relic_paid[rid] = max(0, int(price))
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         pass
         run._relic_lvls = {rid: run.relic_level(rid) for rid in run.relics}
         if saved_phase not in ("packs", "shop", "summary"):

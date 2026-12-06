@@ -22,8 +22,16 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pygame-ce pytest
+          python -m pip install . pytest
       - name: Run the suite
         env:
           SDL_VIDEODRIVER: dummy
         run: python -m pytest
+      - name: Smoke test the installed game
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          cd "$RUNNER_TEMP"
+          python -c "import os, tempfile; os.environ['BLOOM_SAVE_DIR'] = tempfile.mkdtemp(); from bloom_bills.app import App; import pygame; app = App(); app.tick(1/60); pygame.quit()"
+          python -c "from importlib.metadata import entry_points; entry = next(e for e in entry_points(group='console_scripts') if e.name == 'bloom-bills'); assert callable(entry.load())"
