@@ -7,7 +7,7 @@ import pygame
 
 from . import data, gfx
 from .settings import (
-    CRITTER_EAT_COOLDOWN, CRITTER_EAT_RADIUS, CURSOR_SNAIL_CATCH,
+    CANVAS_H, CANVAS_W, CRITTER_EAT_COOLDOWN, CRITTER_EAT_RADIUS, CURSOR_SNAIL_CATCH,
     CURSOR_SNAIL_GRACE, CURSOR_SNAIL_SPEED,
 )
 from .sprites_data import PALETTE
@@ -415,7 +415,7 @@ class Critter:
 
 
 class CursorSnail:
-    """The Eternal Snail's cursed twin: a slow violet snail that hunts the mouse.
+    """The Eternal Snail's chaser: a slow cursed snail that hunts the mouse.
 
     It only exists while the relic is owned, gives the player a short grace
     period, and ends the run if it ever reaches the cursor. Keeping the mouse
@@ -447,15 +447,18 @@ class CursorSnail:
             self.x += dx / dist * step
             self.y += dy / dist * step
             self.facing_left = dx < 0
-        self.x = max(float(BOARD_LEFT), min(float(BOARD_RIGHT - 8), self.x))
-        self.y = max(float(BOARD_TOP + 4), min(float(BOARD_BOTTOM - 4), self.y))
+        # Stay below the 14px topbar (where the pause chip lives) while chasing
+        # across the full garden, relic sidebar, and seed tray.
+        self.x = max(0.0, min(float(CANVAS_W - 8), self.x))
+        self.y = max(14.0, min(float(CANVAS_H - 4), self.y))
+        dist = math.hypot(mx - self.x, my - self.y)
         if self.grace <= 0 and dist <= CURSOR_SNAIL_CATCH:
             return bool(run.snail_bite())
         return False
 
     def draw(self, surf):
         frame = int(self.t * 3.0) % 2
-        sname = "critter_cursed_snail_%d" % frame
+        sname = "critter_snail_%d" % frame
         sp = _critter_surface(sname, flip_x=self.facing_left)
         w, h = sp.get_size()
         px, py = int(round(self.x)), int(round(self.y - h // 2))
@@ -477,6 +480,7 @@ class GardenAmbient:
         self.t = 0.0
         self.rng = random.Random((getattr(run, "seed", 1) or 1) * 65537 + 19)
         self._state_key = None
+        self._round_key = None
         self.critters = []
         self.flytrap_cd = {}
         self.eat_sparks = []
@@ -495,7 +499,10 @@ class GardenAmbient:
         self.critters = [Critter(sp, spawn_rng) for sp in roster]
         self.flytrap_cd.clear()
         self.eat_sparks.clear()
-        self.cursor_snail = None
+        round_key = (rnd, seed)
+        if round_key != self._round_key:
+            self._round_key = round_key
+            self.cursor_snail = None
 
     def update(self, dt, run, cellar=False, plot_rects=(), mouse=None):
         self.t += dt
@@ -512,7 +519,9 @@ class GardenAmbient:
             self.flytrap_cd[key] -= dt
             if self.flytrap_cd[key] <= 0:
                 del self.flytrap_cd[key]
-        if getattr(run, "phase", "") != "round" or getattr(run, "finished", False):
+        if (getattr(run, "phase", "") != "round"
+                or not getattr(run, "started", False)
+                or getattr(run, "finished", False)):
             return
         plots = run.cellar_plots if cellar else run.plots
         traps = []
@@ -677,8 +686,15 @@ class GardenAmbient:
                 head = (255, 240, 200) if i % 2 == 0 else (250, 210, 70)
                 tail = (250, 150, 90) if i % 2 == 0 else (214, 150, 40)
                 for k in range(5):
-                    surf.fill(tail, (px - k * 3, py - k * 2, 1, 1))
-                surf.fill(head, (px, py, 2, 2))
+                    tx, ty = px - k * 3, py - k * 2
+                    if BOARD_LEFT <= tx < BOARD_RIGHT and BOARD_TOP <= ty < BOARD_BOTTOM:
+                        surf.fill(tail, (tx, ty, 1, 1))
+                hx0 = max(BOARD_LEFT, px)
+                hy0 = max(BOARD_TOP, py)
+                hx1 = min(BOARD_RIGHT, px + 2)
+                hy1 = min(BOARD_BOTTOM, py + 2)
+                if hx1 > hx0 and hy1 > hy0:
+                    surf.fill(head, (hx0, hy0, hx1 - hx0, hy1 - hy0))
         elif twist_id == "disease":
             # Spore motes drift low over the beds: the round's danger is in the
             # air, which is the visual excuse for "check your neighbours".

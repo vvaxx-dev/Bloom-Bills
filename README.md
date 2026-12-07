@@ -41,7 +41,7 @@ If a save fails during play, the game pauses on an error screen. Fix the save-fo
 - Linux/other: `$XDG_DATA_HOME/BloomAndBills`, defaulting to `~/.local/share/BloomAndBills`
 - Override any of these with `BLOOM_SAVE_DIR=/some/path`.
 
-Settings persist in `profile.json`. Defaults are `confirmations: true`, `floaters: true`, `auto_harvest: false`, and `scale: 6` (clamped to 2–8). **Auto Harvest** collects the instant a crop matures; **Floating Text** controls harvest/payout floaters; **Confirm Prompts** controls destructive confirmations. F11 toggles fullscreen, F12 toggles borderless mode.
+Settings persist in `profile.json`. Defaults are `confirmations: true`, `floaters: true`, `auto_harvest: false`, `scale: 6` (clamped to 2–8), `borderless: true`, and `fullscreen: false`. **Auto Harvest** collects the instant a crop matures; **Floating Text** controls harvest/payout floaters; **Confirm Prompts** controls destructive confirmations (including selling a stack or rare+ seed via **SELL ALL**). F11 toggles fullscreen and F12 toggles borderless mode; both save to `profile.json`.
 
 With `BLOOM_DEBUG=1`, F2 toggles 10× round speed and F3 adds $10,000. These keys are ignored in normal play.
 
@@ -100,6 +100,8 @@ Every twist has a short HUD line. Banners, forecasts, toasts, and tooltips measu
 | Heatwave | −15% growth; surface watering dries twice as fast |
 | Eternal Night | Applies Eclipse planting and growth rules for the whole round |
 | Gale | −10 seconds and −20% growth |
+
+*(Plus the two hazard bosses **Disease** and **Meteor Shower** detailed in **Garden hazards** below, for 10 bosses total.)*
 
 ### Garden hazards
 
@@ -178,7 +180,7 @@ Examples include Monoculture's 2.5× payout for a single-species garden, Biodive
 | The Friendly Owl | Scares off crows and drops a bonus seed every 12 seconds |
 | Clear Skies | 50% chance at halfway to clear the current weather or boss for the rest of the round, even if it was beneficial; the starting round duration stays fixed and effects that already happened are not undone |
 | Chosen Bloom | Click its name in the relic panel, then choose one planted plot on either board each round: that plant grows 50% faster and harvests for 2×. The choice is spent even if the plant is removed or destroyed |
-| Eternal Snail | All plants grow 30% faster, but a violet snail follows the cursor and ends the run if it catches you |
+| Eternal Snail | All plants grow 30% faster, but a cursed snail follows the cursor and ends the run if it catches you |
 
 ### Plant pairings
 
@@ -231,6 +233,7 @@ Long weather text, relic descriptions, and heirloom lore are hard-wrapped at gly
 | Input | Action |
 | --- | --- |
 | Left click | Select seeds/plots, water, harvest, shovel, interact with relics, and press buttons |
+| Right click | Cancel shovel or Chosen Bloom selection mode during a round |
 | Space | Start the round clock; open the next pack on the packs screen; advance dialogue; continue where offered |
 | Enter | Continue/confirm on the title, packs, summary, game-over, settings, and confirmation screens |
 | X / Delete / Backspace | Toggle the shovel in a round; Backspace also goes back from the Garden Index or Heirloom Shelf |

@@ -11,16 +11,27 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import pygame
+try:
+    import pygame
+except ModuleNotFoundError:  # pragma: no cover - allows headless simulation runs without pygame
+    pygame = None
 
 from .state import Run, Plot
-from . import data, tutorial
+from . import data
 from .settings import (
     APHID_SALE, APHID_YIELD, CONTAGION_CHANCE, DISEASE_GROWTH, DISEASE_SALE, DISEASE_YIELD,
     METEOR_BONUS, METEOR_DESTROY, WEED_FEE, WEED_PERIOD,
 )
 from .sprites_data import FONT
-from .tutorial import PREMISE_KEY, guide_steps
+if pygame is not None:
+    from . import tutorial
+    from .tutorial import PREMISE_KEY, guide_steps
+else:  # pragma: no cover
+    tutorial = None
+    PREMISE_KEY = None
+    guide_steps = None
+
+_requires_pygame = unittest.skipIf(pygame is None, "pygame required")
 
 
 class EconomyTests(unittest.TestCase):
@@ -522,6 +533,7 @@ class FarmerPackTests(unittest.TestCase):
                 self.assertGreater(run.harvest_value(i), 0)
                 self.assertGreater(run.draw_seed("farmer") and 1, 0)
 
+    @_requires_pygame
     def test_all_farmer_crops_have_dedicated_sprites(self):
         import pygame
         from . import gfx
@@ -535,6 +547,7 @@ class FarmerPackTests(unittest.TestCase):
             self.assertEqual(surf.get_size(), (12, 12))
             self.assertNotEqual(pygame.image.tobytes(surf, "RGBA"), unknown_bytes)
 
+    @_requires_pygame
     def test_missing_sprites_fall_back_to_placeholder_art(self):
         import pygame
         from . import gfx
@@ -898,6 +911,7 @@ class MutationCoverageTests(unittest.TestCase):
                 self.assertEqual(data.PLANTS[evolved]["base"], species)
 
 
+@_requires_pygame
 class ShelfInteractionTests(unittest.TestCase):
     def app(self):
         from types import SimpleNamespace
@@ -1671,6 +1685,7 @@ class RegressionFixTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(free_refund, 0)
 
+    @_requires_pygame
     def test_corrupt_saves_back_up_instead_of_wiping_or_crashing(self):
         from .app import App
         from .save import SaveManager
@@ -1790,6 +1805,7 @@ class SavePathTests(unittest.TestCase):
             self.assertEqual(paths.save_dir(), Path(tmp) / "BloomAndBills")
 
 
+@_requires_pygame
 class MainBootstrapTests(unittest.TestCase):
     """`python3 bloom_bills/main.py` runs the file outside its package; the
     bootstrap has to register the package before the relative imports run."""
@@ -1806,6 +1822,7 @@ class MainBootstrapTests(unittest.TestCase):
 
 
 
+@_requires_pygame
 class SpriteAndCleanupTests(unittest.TestCase):
     """Verify completed sprites, gear icon, shop relic icons, and simulation bug fixes."""
 
@@ -2060,6 +2077,7 @@ class DesertAndLayoutPlantTests(unittest.TestCase):
                     self.assertGreater(data.PLANTS[mid]["yield"], data.PLANTS[sid]["yield"])
                     self.assertGreater(data.PLANTS[mid]["sell"], data.PLANTS[sid]["sell"])
 
+    @_requires_pygame
     def test_all_new_plants_and_mutants_are_in_the_flower_index(self):
         from .index import _category_ids
         everything = _category_ids("all")
@@ -2072,6 +2090,7 @@ class DesertAndLayoutPlantTests(unittest.TestCase):
             self.assertIn(sid, desert)
         self.assertEqual(set(desert), set(data.DESERT_PLANTS))
 
+    @_requires_pygame
     def test_every_new_plant_has_its_own_sprite(self):
         import pygame
         from . import gfx
@@ -2110,6 +2129,7 @@ class DesertAndLayoutPlantTests(unittest.TestCase):
             data.PLANTS["five_leaf_clover"]["bloom_chance"],
             data.PLANTS["four_leaf_clover"]["bloom_chance"])
 
+    @_requires_pygame
     def test_a_ripe_five_leaf_clover_shows_its_five_leaves_on_the_plot(self):
         import pygame
         from types import SimpleNamespace
@@ -2410,6 +2430,7 @@ class FlytrapTests(unittest.TestCase):
         self.assertEqual(run.plots[0].gorged, 0)
         self.assertEqual(sum(1 for p in run.plots if p.species == "daisy"), far)
 
+    @_requires_pygame
     def test_flytrap_eats_nearby_critters(self):
         import types
         from . import ambient
@@ -2418,6 +2439,7 @@ class FlytrapTests(unittest.TestCase):
         run = self.run_with("venus_flytrap")
         run.twist_id = lambda _rnd=None: "none"
         run.phase = "round"
+        run.started = True
         run.finished = False
         manager = ambient.GardenAmbient(run)
         critter = types.SimpleNamespace(
@@ -2557,6 +2579,7 @@ class RelicEvolutionFixTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertIn("2.25", events[0]["desc"])
 
+@_requires_pygame
 class SpritePreviewTests(unittest.TestCase):
     """preview_sprites.py is only worth having if it shows what the game shows."""
 
@@ -2753,6 +2776,7 @@ class SpritePreviewTests(unittest.TestCase):
             self.assertFalse(pygame.display.get_init())
 
 
+@_requires_pygame
 class SpritePreviewLayoutTests(unittest.TestCase):
     """One outsized portrait must not push every other sprite a screen apart."""
 
@@ -3175,6 +3199,7 @@ class HazardRosterTests(unittest.TestCase):
         self.assertEqual(METEOR_BONUS, 1.5)
 
 
+@_requires_pygame
 class RoundSceneHazardTests(unittest.TestCase):
     """The draw path for hazard states, because a bad rect is a crash not a typo."""
 
@@ -3377,6 +3402,7 @@ class RoundSceneHazardTests(unittest.TestCase):
                         "clicking the drawn Chosen Bloom row must open choose mode")
 
 
+@_requires_pygame
 class AppTestCase(unittest.TestCase):
     """An app on a throwaway save dir, plus the dialogue helpers Moss needs."""
 
@@ -3822,6 +3848,7 @@ class FocusAndCancelTests(AppTestCase):
         self.assertIsNotNone(self.app.pause_modal)
 
 
+@_requires_pygame
 class CopyTests(unittest.TestCase):
     def test_every_story_line_fits_the_font_and_the_box(self):
         from . import gfx
@@ -3873,6 +3900,277 @@ class CopyTests(unittest.TestCase):
             self.assertTrue(beat["steps"], beat["id"])
         ids = [b["id"] for b in tutorial.RUN_BEATS + tutorial.SEASON_BEATS + tutorial.HAZARD_BEATS]
         self.assertEqual(len(ids), len(set(ids)), "beat ids are save keys")
+
+
+class ImprovementRegressionTests(unittest.TestCase):
+    def test_font_contains_semicolon_and_covers_all_data_copy(self):
+        self.assertIn(";", FONT)
+        font_keys = set(FONT)
+        skip_suffixes = (".art", ".base", ".rarity", ".tone", ".stat", ".condition",
+                         ".weather", ".tag", ".ban", ".species", ".now")
+
+        def walk(obj, path):
+            if isinstance(obj, str):
+                if not path.endswith(skip_suffixes):
+                    missing = sorted({c for c in obj.upper() if c not in font_keys and c != "\n"})
+                    self.assertEqual(missing, [], "%s has missing glyphs: %r" % (path, obj))
+            elif isinstance(obj, dict):
+                for k, v in obj.items():
+                    walk(v, "%s.%s" % (path, k))
+            elif isinstance(obj, (list, tuple)):
+                for i, v in enumerate(obj):
+                    walk(v, "%s[%d]" % (path, i))
+
+        for table in ("PLANTS", "MUTANTS", "CROSSBREEDS", "PACKS", "RELICS",
+                      "RELIC_SYNERGIES", "TWISTS", "SEASONS", "PERKS"):
+            walk(getattr(data, table), table)
+
+    def test_cactus_crown_tags_are_deduplicated(self):
+        self.assertEqual(data.PLANTS["cactus_crown"]["tags"], ["desert"])
+
+    def test_synergy_math_for_mutagen_collector_and_stock_market(self):
+        # Mutagen +10% power scales mutant_bonus with 2+ mutants.
+        r1 = Run(seed=1)
+        r1.twist_id = lambda _rnd=None: "none"
+        r1.relics = ["mutagen"]
+        r1.plots = [Plot("sunflower_gold"), Plot("daisy_shiny")]
+        _chips, mult = r1.harvest_breakdown(0)
+        self.assertAlmostEqual(mult, 1.0 + 0.20 * 1.10, places=6)
+
+        # Collector +5% applies a full 1.05x power multiplier only when owned.
+        r_no = Run(seed=1)
+        r_no.plots = [Plot(s) for s in ("daisy", "tomato", "sunflower", "cactus", "pumpkin")]
+        self.assertAlmostEqual(r_no.relic_power(), 1.0, places=6)
+
+        r_yes = Run(seed=1)
+        r_yes.relics = ["collector"]
+        r_yes.plots = [Plot(s) for s in ("daisy", "tomato", "sunflower", "cactus", "pumpkin")]
+        self.assertAlmostEqual(r_yes.relic_power(), 1.10 * 1.05, places=6)
+
+        # Stock Market keeps 2.0x end-of-round sale even when paired, and matches exquisite.
+        r_sm = Run(seed=1)
+        r_sm.twist_id = lambda _rnd=None: "none"
+        r_sm.relics = ["stock_market"]
+        r_sm.begin_round()
+        r_sm.plots = [Plot("pumpkin", progress=data.PLANTS["pumpkin"]["grow"]),
+                      Plot("orchid", progress=0),
+                      Plot("eclipse_sovereign", progress=0)]
+        self.assertIn("stock_market", r_sm.active_synergy_ids())
+        r_sm.stock_species = "pumpkin"
+        summary = r_sm.end_round()
+        self.assertEqual(summary["sale"], 2 * data.PLANTS["pumpkin"]["sell"])
+
+    def test_friendly_owl_falls_back_when_only_owned_seeds_are_planted(self):
+        run = Run(seed=1)
+        run.seeds = {"daisy": 2}
+        run.plots = [Plot("daisy"), Plot(), Plot(), Plot()]
+        before = sum(run.seeds.values())
+        run._grant_owl_seed()
+        self.assertEqual(sum(run.seeds.values()), before + 1)
+        self.assertEqual(run.seeds["daisy"], 2)
+
+    def test_mycelium_disconnected_patches_and_tie_break(self):
+        run = Run(seed=1)
+        run.plots = [Plot() for _ in range(12)]
+        run.plots[0] = Plot("mycelium")
+        run.plots[3] = Plot("mycelium")
+        # Equal room (2 empty neighbours each): lower index wins.
+        self.assertEqual(run._patch_front(run.plots, False), 0)
+
+        # Disconnected patch at 0 with full creep_cd spreads even if patch at 5 has more room at 0s.
+        run.plots = [Plot() for _ in range(12)]
+        run.plots[0] = Plot("mycelium", creep_cd=20.0)
+        run.plots[10] = Plot("mycelium", creep_cd=0.0)
+        run._creep_patches(run.plots, False, 0.0)
+        self.assertTrue(run.plots[1].species == "mycelium" or run.plots[4].species == "mycelium")
+        self.assertEqual(run.plots[0].creep_cd, 0.0)
+
+        # Harvest-spread on patch 0 never grows disconnected patch 10.
+        run2 = Run(seed=1)
+        run2.plots = [Plot() for _ in range(12)]
+        run2.plots[0] = Plot("mycelium")
+        run2.plots[1] = Plot("daisy")
+        run2.plots[4] = Plot("daisy")  # patch 0 is walled in
+        run2.plots[10] = Plot("mycelium")
+        run2.rng.random = lambda: 0.0
+        self.assertFalse(run2._spread_mycelium(0, False))
+        self.assertEqual(sum(1 for p in run2.plots if p.species == "mycelium"), 2)
+
+    def test_flytrap_does_not_eat_before_round_starts(self):
+        run = Run(seed=1)
+        run.begin_round()
+        run.plots[0] = Plot("venus_flytrap")
+        self.assertFalse(run.critter_eaten(0, "ant"))
+        self.assertEqual(run.plots[0].fed, 0)
+        run.start_timer()
+        self.assertTrue(run.critter_eaten(0, "ant"))
+        self.assertGreater(run.plots[0].fed, 0)
+
+    def test_defensive_state_edge_cases_and_legendary_relic_growth(self):
+        from .settings import RARE_RELIC_PRICE_GROWTH
+
+        run = Run(seed=1)
+        run.begin_round()
+        self.assertEqual(run.harvest_value(0), 0)
+        self.assertEqual(run.harvest_value(99), 0)
+
+        run.seeds = {"daisy": 3}
+        ok, _msg, refund = run.sell_seed("daisy", 0)
+        self.assertFalse(ok)
+        self.assertEqual(refund, 0)
+        self.assertEqual(run.seeds["daisy"], 3)
+        ok, _msg, _refund = run.sell_seed("daisy", -2)
+        self.assertFalse(ok)
+
+        run.seeds = {"daisy": 1}
+        self.assertTrue(run.plant(0, "daisy"))
+        self.assertNotIn("daisy", run.seeds)
+
+        with patch.dict(data.RELICS, {"_test_legendary": {"rarity": "legendary", "cost": 100}}):
+            run.round = 1
+            base_p = run.relic_price("_test_legendary")
+            run.round = 5
+            self.assertEqual(
+                run.relic_price("_test_legendary"),
+                int(100 * 1.6 * (RARE_RELIC_PRICE_GROWTH ** 4)),
+            )
+            self.assertGreater(run.relic_price("_test_legendary"), base_p)
+
+    @_requires_pygame
+    def test_ui_layout_snail_pack_odds_and_hazard_beats(self):
+        import types
+        from . import ambient, gameover, gfx, index, packs, round as round_mod
+
+        pygame.init()
+        pygame.display.set_mode((320, 180))
+        surf = pygame.Surface((320, 180))
+
+        # gfx.plant_anim_style accepts default stage_sprite=None.
+        self.assertEqual(gfx.plant_anim_style("daisy", data.PLANTS["daisy"]), "flower")
+
+        # Missing hazard beats exist.
+        beat_twists = {b["twist"] for b in tutorial.HAZARD_BEATS}
+        self.assertTrue({"short", "heatwave", "eternal_night", "gale"}.issubset(beat_twists))
+
+        # Rare pack tooltip formats x2.5 and shows luck-adjusted drop odds.
+        run = Run(seed=1)
+        stub = types.SimpleNamespace(run=run, mouse=(-1, -1), toast=lambda *a, **k: None)
+        psc = packs.PacksScene(stub)
+        psc.on_enter()
+        lines = [txt for txt, _col in psc.pack_lines("rare")]
+        self.assertIn("RARE SEEDS x2.5 LIKELIER", lines)
+        ids, weights = run.pack_weights("rare")
+        expected_orchid = "Golden Orchid %d%%" % round(100 * weights[ids.index("orchid")] / sum(weights))
+        self.assertIn(expected_orchid, lines)
+
+        # SELL ALL requests confirmation when app exposes ask_confirm.
+        prompts = []
+        run.seeds = {"daisy": 3}
+        stub.ask_confirm = lambda title, msg, cb, **kw: prompts.append((title, cb))
+        psc.seed_selected = "daisy"
+        psc.sell_all()
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(run.seeds["daisy"], 3)
+        prompts[0][1]()
+        self.assertNotIn("daisy", run.seeds)
+
+        # Eternal Snail survives Tab cellar toggle and chases past BOARD_RIGHT.
+        srun = Run(seed=1)
+        srun.relics = ["eternal_snail"]
+        srun.begin_round()
+        srun.start_timer()
+        amb = ambient.GardenAmbient(srun)
+        amb.update(0.1, srun, cellar=False, mouse=(280, 100))
+        snail_ref = amb.cursor_snail
+        self.assertIsNotNone(snail_ref)
+        amb.update(0.1, srun, cellar=True, mouse=(280, 100))
+        self.assertIs(amb.cursor_snail, snail_ref)
+        snail_ref.x = float(ambient.BOARD_RIGHT - 2)
+        snail_ref.grace = 0.0
+        amb.update(0.5, srun, cellar=False, mouse=(280, 100))
+        self.assertGreater(snail_ref.x, ambient.BOARD_RIGHT)
+        from .sprites_data import GRIDS
+        self.assertNotIn("critter_cursed_snail_0", GRIDS)
+        self.assertNotIn("critter_cursed_snail_1", GRIDS)
+        snail_ref.draw(surf)
+
+        # IndexScene: no tab/card overlap, no right-page overflow past y=161 or x=306, all mutant buttons shown.
+        orig_dt = gfx.draw_text
+        drawn = []
+
+        def spy(s, text, x, y, color, scale=1, align="left", shadow=None):
+            w = orig_dt(s, text, x, y, color, scale=scale, align=align, shadow=shadow)
+            x0 = x - w // 2 if align == "center" else (x - w if align == "right" else x)
+            drawn.append((str(text), x0, y, x0 + w, y + 5 * scale))
+            return w
+
+        gfx.draw_text = spy
+        try:
+            idx_app = types.SimpleNamespace(
+                run=Run(seed=1),
+                profile={"harvested": {}, "perks": {}, "heirlooms": 10,
+                         "discovered_crossbreeds": list(data.CROSSBREEDS)},
+                mouse=(-1, -1), goto=lambda *a, **k: None,
+            )
+            isc = index.IndexScene(idx_app)
+            isc.on_enter()
+            for btn in isc.plant_subsection_buttons:
+                for i in range(9):
+                    cx, cy, cw, ch = isc.card_rect(i)
+                    overlap = (btn.x < cx + cw and btn.x + btn.w > cx
+                               and btn.y < cy + ch and btn.y + btn.h > cy)
+                    self.assertFalse(overlap, (btn.subsection, i))
+            for pid in list(data.PLANT_ORDER) + list(data.MUTANTS):
+                isc.selected = pid
+                drawn.clear()
+                isc.draw(surf)
+                for txt, x0, y0, x1, y1 in drawn:
+                    if x0 >= 163 and y0 >= 19 and y0 != 163:
+                        self.assertLessEqual(x1, 306, (pid, txt, x1))
+                        self.assertLessEqual(y1, 161, (pid, txt, y1))
+                if pid in data.PLANT_ORDER:
+                    self.assertEqual(len(isc.mutant_rects), min(2, len(data.mutants_for(pid))), pid)
+            isc.set_section("upgrades")
+            isc.set_subsection("relics")
+            for rid in data.RELIC_ORDER:
+                isc.selected = rid
+                drawn.clear()
+                isc.draw(surf)
+                for txt, x0, y0, x1, y1 in drawn:
+                    if x0 >= 163 and y0 >= 19 and y0 != 163:
+                        self.assertLessEqual(x1, 306, (rid, txt, x1))
+                        self.assertLessEqual(y1, 161, (rid, txt, y1))
+
+            # Round banner displays hazard_note during an active disease twist.
+            hrun = Run(seed=1)
+            hrun.twist_id = lambda _rnd=None: "disease"
+            happ = types.SimpleNamespace(run=hrun, mouse=(-1, -1), settings_cfg={},
+                                         toast=lambda *a, **k: None, goto=lambda *a, **k: None)
+            rsc = round_mod.RoundScene(happ)
+            rsc.on_enter()
+            hrun.start_timer()
+            hrun.plots[0] = Plot("daisy", sick=True)
+            drawn.clear()
+            rsc.draw(surf)
+            banner_texts = [txt for txt, _x0, y0, _x1, _y1 in drawn if y0 == 18]
+            self.assertTrue(any("SICK" in t for t in banner_texts), banner_texts)
+
+            # GameOverScene distinguishes endless defeat from clean win.
+            gapp = types.SimpleNamespace(
+                last_result={"won": True, "endless": True, "retired": False, "round": 27,
+                             "quotas_paid": 8, "total_earned": 100, "heirlooms": 10, "cause": ""},
+                profile={"best_round": 27, "heirlooms": 10}, mouse=(-1, -1),
+                new_run=lambda: None, goto=lambda *a, **k: None,
+            )
+            gsc = gameover.GameOverScene(gapp)
+            gsc.on_enter()
+            drawn.clear()
+            gsc.draw(surf)
+            texts = [t for t, *_ in drawn]
+            self.assertIn("THE BILL COLLECTOR CAME", texts)
+            self.assertNotIn("EVERY BILL PAID. THE BILL COLLECTOR GIVES UP.", texts)
+        finally:
+            gfx.draw_text = orig_dt
 
 
 if __name__ == "__main__":

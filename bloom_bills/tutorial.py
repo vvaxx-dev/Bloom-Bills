@@ -125,7 +125,7 @@ class DialogueOverlay:
         y, w, h = BOX_Y, BOX_W, BOX_H
         target = self.target_rect()
         if target:
-            tx, ty, _tw, th = target
+            _tx, ty, _tw, th = target
             # Keep the highlighted control out from under the white box.
             if ty < y + h and ty + th > y:
                 if ty >= y - h:
@@ -276,7 +276,7 @@ def _round_steps():
         # Hazard literacy, taught before the first one can cost anything: the
         # round screen cannot explain a rot it has not rolled yet, so the
         # walkthrough says what the shovel is really for.
-        DialogueStep("AND THE SHOVEL IS MEDICINE, TOO. DISEASE, WEEDS, APHIDS - DIG THEM OUT AND THE PLOT COMES BACK CLEAN."),
+        DialogueStep("AND THE SHOVEL IS MEDICINE, TOO. DIG OUT DISEASE AND WEEDS FOR CLEAN SOIL - WATER WASHES OFF APHIDS."),
         DialogueStep("WATCH THE FORECAST. A METEOR CAN TAKE A PLOT OR LEAVE YOU A BETTER ONE, AND STARDUST ONLY WORKS IF YOU PLANT IN IT."),
         DialogueStep("EVERY THIRD ROUND A BILL IS DUE. SAVE ENOUGH TO PAY IT, OR THE RUN ENDS. GOOD LUCK!"),
     ]
@@ -425,7 +425,7 @@ RUN_BEATS = [
     {
         "id": "arc-past", "when": lambda run: run.endless and run.round > 24,
         "steps": [
-            DialogueStep("PAST THE LAST PAGE OF HER LEDGER NOW. THE BILLS KEEP DOUBLING AND NOBODY HAS TOLD THE VALLEY TO STOP."),
+            DialogueStep("PAST THE LAST PAGE OF HER LEDGER NOW. THE BILLS JUMP SIXFOLD AND NOBODY HAS TOLD THE VALLEY TO STOP."),
             DialogueStep("SHE FARMED LIKE THIS FOR THIRTY-SIX YEARS AND DIED OWNING NOTHING BUT THE TOOLS. DO BETTER."),
         ],
     },
@@ -541,6 +541,30 @@ HAZARD_BEATS = [
         "id": "haz-locusts", "twist": "locusts",
         "steps": [
             DialogueStep("LOCUST YEAR. THEY DON'T TOUCH THE PLANTS, THEY JUST MAKE THE MARKET WORTH LESS. SHE CALLED THAT THE CLEVER VERSION."),
+        ],
+    },
+    {
+        "id": "haz-short", "twist": "short",
+        "steps": [
+            DialogueStep("SHORT DAYS. TWENTY SECONDS GONE BEFORE YOU TOUCH THE CAN. PLANT FAST CROPS AND DON'T WASTE CLICKS ON SLOW SOIL."),
+        ],
+    },
+    {
+        "id": "haz-heatwave", "twist": "heatwave",
+        "steps": [
+            DialogueStep("HEATWAVE. GROWTH DRAGS AND WATER DRIES TWICE AS FAST. DESERT CROPS DON'T CARE, AND THE CELLAR NEVER FEELS IT."),
+        ],
+    },
+    {
+        "id": "haz-eternal_night", "twist": "eternal_night",
+        "steps": [
+            DialogueStep("ETERNAL NIGHT. SAME DARK AS AN ECLIPSE, ONLY IT STAYS PUT. BRING YOUR NIGHT SEEDS UPSTAIRS AND LET THE SUN-LOVERS WAIT."),
+        ],
+    },
+    {
+        "id": "haz-gale", "twist": "gale",
+        "steps": [
+            DialogueStep("GALE. TEN SECONDS SHORTER AND A FIFTH SLOWER ALL ROUND. KEEP THE WATER RUNNING AND HARVEST THE SECOND IT TURNS."),
         ],
     },
 ]

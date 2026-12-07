@@ -33,20 +33,16 @@ UPGRADE_SUBSECTIONS = [
     ("heirlooms", "HEIRLOOMS"),
 ]
 
-_GARDEN_PLANTS = [sid for sid in data.SURFACE_PLANTS if sid not in data.FARMER_PLANTS]
-_DESERT_PLANTS = [sid for sid in data.SURFACE_PLANTS if "desert" in data.PLANTS[sid]["tags"]]
-
-
 def _category_ids(cat):
     """Return the plant ids in one garden-index category, in rarity order."""
     if cat == "garden":
-        return data.sort_by_rarity(list(_GARDEN_PLANTS))
+        return list(data.GARDEN_PLANTS)
     if cat == "desert":
-        return data.sort_by_rarity(list(_DESERT_PLANTS))
+        return list(data.DESERT_PLANTS)
     if cat == "farmer":
-        return data.sort_by_rarity(list(data.FARMER_PLANTS))
+        return list(data.FARMER_PLANTS)
     if cat == "night":
-        return data.sort_by_rarity(list(data.NOCTURNAL_PLANTS))
+        return list(data.NOCTURNAL_PLANTS)
     if cat == "mutant":
         return data.sort_mutants(list(data.MUTANTS))
     if cat == "crossbreed":
@@ -69,10 +65,30 @@ def _silhouette_subs():
 
 
 def _shorten(text, width):
-    text = str(text)
-    while len(text) > 1 and gfx.text_width(text) > width:
-        text = text[:-1]
-    return text
+    return gfx.fit_text(str(text), width, ellipsis="")
+
+
+_FOOTER_LIMIT = 161
+
+
+def _draw_wrapped_clamped(surf, text, x, y, max_w, color, max_y=_FOOTER_LIMIT, max_lines=None):
+    """Draw wrapped lines that stay strictly above `max_y`, ellipsizing only if clipped."""
+    lines = gfx.wrap(text, max_w)
+    if not lines:
+        return y
+    room = max(0, (max_y - 5 - y) // 7 + 1) if y + 5 <= max_y else 0
+    if max_lines is not None:
+        room = min(room, max_lines)
+    if room <= 0:
+        return y
+    if len(lines) > room:
+        shown = lines[:room - 1] + [gfx.fit_text(" ".join(lines[room - 1:]), max_w)]
+    else:
+        shown = lines
+    for line in shown:
+        gfx.draw_text(surf, line, x, y, color)
+        y += 7
+    return y
 
 
 class IndexScene(Scene):
@@ -114,15 +130,15 @@ class IndexScene(Scene):
         for index, (sid, label) in enumerate(CATEGORIES):
             if sid == "crossbreed":
                 # The seventh tab gets a full-width row of its own under the
-                # usual 3x2 grid, so the cards below only shift down once.
+                # 3x2 grid, cleanly above row 0 of plant cards (y=57).
                 button = Button(
-                    16, 49, 134, 11, label,
+                    16, 45, 134, 10, label,
                     lambda s=sid: self.set_subsection(s),
                 )
             else:
                 col, row = index % 3, index // 3
                 button = Button(
-                    16 + col * 46, 21 + row * 14, 43, 12, label,
+                    16 + col * 46, 21 + row * 12, 43, 10, label,
                     lambda s=sid: self.set_subsection(s),
                 )
             button.subsection = sid
@@ -330,6 +346,8 @@ class IndexScene(Scene):
 
     def card_rect(self, i):
         row, col = divmod(i, GRID_COLS)
+        if self.entry_type == "plants":
+            return (16 + col * 46, 57 + row * 32, 43, 30)
         return (16 + col * 46, 50 + row * 34, 43, 32)
 
     def on_wheel(self, dy):
@@ -431,7 +449,7 @@ class IndexScene(Scene):
             if badge:
                 gfx.draw_text(surf, badge, x + w - 2, y + 3, GOOD if badge != "0/0" else DIM, align="right")
             gfx.draw_text(
-                surf, _shorten(name, w - 4), x + w // 2, y + 24,
+                surf, _shorten(name, w - 4), x + w // 2, y + h - 7,
                 TEXT if selected else DIM, align="center",
             )
 
@@ -550,22 +568,38 @@ class IndexScene(Scene):
         if not pays:
             gfx.draw_text(surf, "PAYS NOTHING ITSELF", 168, y, ACCENT)
             y += 8
-        if sp.get("note"):
-            y += gfx.draw_wrapped(surf, sp["note"], 168, y, 136, GOOD) * 7 + 1
-        lore = data.plant_lore(self.selected)
-        if lore and y < 128:
-            # Two lines of house history, trimmed to what the card can hold.
-            for line in gfx.wrap(lore, 136)[:2]:
-                gfx.draw_text(surf, line, 168, y, DIM)
-                y += 7
-            y += 1
+        # Reserve room at the bottom of the page so note/lore never push the
+        # mutant buttons, base button, or recipe text onto the y=163 footer.
+        packs = []
+        mutants = []
+        if sp.get("mutant"):
+            desc_h = len(gfx.wrap(sp.get("desc", ""), 136)) * 7
+            reserve = 4 + desc_h + 2 + 13
+        elif sp.get("crossbreed"):
+            rec_h = len(gfx.wrap(data.crossbreed_recipe_text(sp), 136)) * 7
+            chance_txt = "%d%% ON HARVEST OF EITHER PARENT. NO PACK SELLS IT." % round(100 * sp.get("chance", 0.15))
+            chance_h = len(gfx.wrap(chance_txt, 136)) * 7
+            reserve = 4 + 8 + rec_h + 1 + chance_h
+        else:
+            packs = [data.PACKS[key]["short"] for key in data.packs_for_plant(self.selected)]
+            packs_h = len(gfx.wrap("PACKS: " + (", ".join(packs) if packs else "NONE"), 136)) * 7
+            mutants = data.mutants_for(self.selected)
+            mut_h = (8 + len(mutants[:2]) * 13) if mutants else 0
+            reserve = 4 + packs_h + 2 + mut_h
 
-        gfx.rect(surf, PANEL_DARK, 168, y + 1, 136, 1)
-        y += 5
+        body_limit = _FOOTER_LIMIT - reserve
+        if sp.get("note"):
+            y = _draw_wrapped_clamped(surf, sp["note"], 168, y, 136, GOOD, max_y=max(y + 5, body_limit)) + 1
+        lore = data.plant_lore(self.selected)
+        if lore and y + 5 <= body_limit:
+            y = _draw_wrapped_clamped(surf, lore, 168, y, 136, DIM, max_y=body_limit, max_lines=2) + 1
+
+        gfx.rect(surf, PANEL_DARK, 168, y, 136, 1)
+        y += 3
         if sp.get("mutant"):
             base_id = sp["base"]
-            y += gfx.draw_wrapped(surf, sp.get("desc", ""), 168, y, 136, rcol) * 7 + 3
-            button_rect = (168, min(145, y), 136, 13)
+            y = _draw_wrapped_clamped(surf, sp.get("desc", ""), 168, y, 136, rcol, max_y=_FOOTER_LIMIT - 15) + 2
+            button_rect = (168, min(_FOOTER_LIMIT - 13, y), 136, 13)
             hovered = gfx.inside(self.mouse, button_rect)
             gfx.rect(surf, ACCENT if hovered else PANEL_LIGHT, *button_rect)
             gfx.rect(
@@ -573,35 +607,34 @@ class IndexScene(Scene):
                 button_rect[0] + 1, button_rect[1] + 1, button_rect[2] - 2, button_rect[3] - 2,
             )
             gfx.draw_text(
-                surf, "< BASE: " + data.PLANTS[base_id]["name"],
+                surf, gfx.fit_text("< BASE: " + data.PLANTS[base_id]["name"], 130),
                 button_rect[0] + button_rect[2] // 2, button_rect[1] + 4, TEXT, align="center",
             )
             self.base_rect = (base_id, button_rect)
         elif sp.get("crossbreed"):
             gfx.draw_text(surf, "CROSSBREED", 168, y, ACCENT)
-            y += 8
-            y += gfx.draw_wrapped(
-                surf, data.crossbreed_recipe_text(sp), 168, y, 136, TEXT,
-            ) * 7 + 2
-            y += gfx.draw_wrapped(
+            y += 7
+            y = _draw_wrapped_clamped(
+                surf, data.crossbreed_recipe_text(sp), 168, y, 136, TEXT, max_y=_FOOTER_LIMIT - 12,
+            ) + 1
+            _draw_wrapped_clamped(
                 surf,
                 "%d%% ON HARVEST OF EITHER PARENT. NO PACK SELLS IT." % round(100 * sp.get("chance", 0.15)),
-                168, y, 136, GOOD,
-            ) * 7 + 2
+                168, y, 136, GOOD, max_y=_FOOTER_LIMIT,
+            )
         else:
-            packs = [data.PACKS[key]["short"] for key in data.packs_for_plant(self.selected)]
-            y += gfx.draw_wrapped(
+            y = _draw_wrapped_clamped(
                 surf, "PACKS: " + (", ".join(packs) if packs else "NONE"), 168, y, 136, TEXT,
-            ) * 7 + 2
-            mutants = data.mutants_for(self.selected)
-            if mutants and y < 148:
+                max_y=_FOOTER_LIMIT,
+            ) + 1
+            if mutants and y + 20 <= _FOOTER_LIMIT:
                 gfx.draw_text(
                     surf, "MUTATIONS (%d+ HARV):" % data.mutation_threshold(self.selected),
                     168, y, data.RARITY_COLORS["mutant"],
                 )
-                y += 8
+                y += 7
                 for mutant_id in mutants[:2]:
-                    if y + 12 > 168:
+                    if y + 12 > _FOOTER_LIMIT:
                         break
                     mutant = data.PLANTS[mutant_id]
                     rect = (168, y, 136, 12)
@@ -612,10 +645,10 @@ class IndexScene(Scene):
                         rect[0] + 1, rect[1] + 1, rect[2] - 2, rect[3] - 2,
                     )
                     gfx.draw_sprite(surf, mutant.get("art", mutant.get("base", self.selected)), rect[0] + 2, rect[1], 1, mutant.get("subs"))
-                    gfx.draw_text(surf, mutant["name"], rect[0] + 16, rect[1] + 4, TEXT)
+                    gfx.draw_text(surf, gfx.fit_text(mutant["name"], 112), rect[0] + 16, rect[1] + 4, TEXT)
                     gfx.draw_text(surf, ">", rect[0] + rect[2] - 5, rect[1] + 4, ACCENT, align="right")
                     self.mutant_rects.append((mutant_id, rect))
-                    y += 14
+                    y += 13
 
         harvested = int(self.app.profile.get("harvested", {}).get(self.selected, 0))
         if self.app.run:
@@ -645,39 +678,47 @@ class IndexScene(Scene):
             gfx.draw_text(surf, status, 168, y, GOOD if owned else DIM)
             gfx.draw_text(surf, "NOW $%s" % fmt(self.app.run.relic_price(self.selected)), 304, y, ACCENT, align="right")
             y += 9
-        y += gfx.draw_wrapped(surf, relic["desc"], 168, y, 136, TEXT) * 7 + 3
+        y += gfx.draw_wrapped(surf, relic["desc"], 168, y, 136, TEXT) * 7 + 2
+        syn = data.synergy_text(self.selected)
+        levels = relic.get("levels", [])
+        syn_h = (7 + min(2, len(gfx.wrap(syn, 136))) * 7 + 2) if syn else 0
+        if levels:
+            evo_h = 7 + sum(7 + len(gfx.wrap(step["desc"], 136)) * 7 + 1 for step in levels[:2])
+        else:
+            evo_h = 7
+        lore_limit = _FOOTER_LIMIT - syn_h - evo_h
         # Relic lore belongs on the Index card: the shop keeps its clean numbers,
         # and the Index is where you go looking for what a thing actually is.
-        if relic.get("lore") and y < 132:
-            y += gfx.draw_wrapped(surf, relic["lore"], 168, y, 136, DIM) * 7 + 3
+        if relic.get("lore") and y + 5 <= lore_limit:
+            y = _draw_wrapped_clamped(surf, relic["lore"], 168, y, 136, DIM, max_y=lore_limit) + 2
 
-        syn = data.synergy_text(self.selected)
-        if syn and y < 138:
+        if syn and y + 12 <= _FOOTER_LIMIT:
             gfx.draw_text(surf, "PLANT PAIRING", 168, y, ACCENT)
-            y += 8
-            syn_lines = gfx.wrap(syn, 136)[:2]
-            for line in syn_lines:
-                if y > 150:
-                    break
-                gfx.draw_text(surf, line, 168, y, GOOD)
-                y += 7
-            y += 2
+            y += 7
+            y = _draw_wrapped_clamped(surf, syn, 168, y, 136, GOOD, max_y=_FOOTER_LIMIT - (evo_h if levels else 0), max_lines=2) + 2
 
-        levels = relic.get("levels", [])
         if levels:
-            gfx.draw_text(surf, "EVOLUTIONS", 168, y, color)
-            y += 8
-            for level_no, step in enumerate(levels[:2], 1):
-                if y > 148:
-                    break
-                gfx.draw_text(
-                    surf, "+%d AT %d %sS" % (level_no, step["goal"], step["stat"].upper()),
-                    168, y, ACCENT,
-                )
+            if y + 19 <= _FOOTER_LIMIT:
+                gfx.draw_text(surf, "EVOLUTIONS", 168, y, color)
                 y += 7
-                y += gfx.draw_wrapped(surf, step["desc"], 168, y, 136, GOOD) * 7 + 2
+                for level_no, step in enumerate(levels[:2], 1):
+                    step_desc_lines = len(gfx.wrap(step["desc"], 136))
+                    if y + 7 + 5 > _FOOTER_LIMIT:
+                        break
+                    gfx.draw_text(
+                        surf, "+%d AT %d %sS" % (level_no, step["goal"], step["stat"].upper()),
+                        168, y, ACCENT,
+                    )
+                    y += 7
+                    y = _draw_wrapped_clamped(
+                        surf, step["desc"], 168, y, 136, GOOD,
+                        max_y=_FOOTER_LIMIT, max_lines=step_desc_lines,
+                    ) + 1
         else:
-            gfx.draw_text(surf, "NO EVOLUTION - FULL POWER IMMEDIATELY", 168, min(y, 150), DIM)
+            _draw_wrapped_clamped(
+                surf, "NO EVOLUTION - FULL POWER IMMEDIATELY",
+                168, min(y, _FOOTER_LIMIT - 12), 136, DIM, max_y=_FOOTER_LIMIT,
+            )
         gfx.draw_text(surf, "RELIC %d / %d" % (data.RELIC_ORDER.index(self.selected) + 1, len(data.RELIC_ORDER)), 236, 163, DIM, align="center")
 
     def _draw_heirloom_detail(self, surf):

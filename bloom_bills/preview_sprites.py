@@ -55,7 +55,8 @@ def load(folder=FOLDER):
     """Read the sprite tables as they stand on disk."""
     sprites, data = (read(Path(folder) / name) for name in WATCHED)
     return SimpleNamespace(
-        grids=sprites["GRIDS"], palette=sprites["PALETTE"], plants=data["PLANTS"], relics=data["RELICS"])
+        grids=sprites["GRIDS"], palette=sprites["PALETTE"],
+        plants=data["PLANTS"], relics=data["RELICS"], perks=data.get("PERKS", {}))
 
 
 def stamp(folder=FOLDER):
@@ -137,9 +138,10 @@ def problems(art, name):
         if not paintable(colours[key]):
             found.append("uses %r, but its colour is %r, not three numbers from 0 to 255 - "
                          "the game would crash drawing it" % (key, colours[key]))
-    in_game = set(art.relics) | {lookup(art, plant)[0] for plant in art.plants}
+    perk_art = {perk["art"] for perk in getattr(art, "perks", {}).values() if perk.get("art")}
+    in_game = set(art.relics) | perk_art | {lookup(art, plant)[0] for plant in art.plants}
     if not found and grid_name in in_game and (usual, len(rows)) != (12, 12):
-        found.append("is %dx%d, but plant and relic sprites have to be 12x12" % (usual, len(rows)))
+        found.append("is %dx%d, but plant, relic, and heirloom sprites have to be 12x12" % (usual, len(rows)))
     return found
 
 

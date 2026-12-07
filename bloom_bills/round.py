@@ -5,7 +5,7 @@ import pygame
 from . import ambient, data, gfx
 from .formatting import clock, fmt
 from .gfx import Button
-from .scene import Scene, draw_topbar
+from .scene import Scene, TONE_COLORS as _BASE_TONE_COLORS, draw_topbar
 from .settings import (
     ACCENT, APHID, BAD, BG, CANVAS_H, CANVAS_W, CELLAR_PRICE, COLS, DIM, GOOD,
     MAX_PLOTS, MYCELIUM_CREEP_TIME, PANEL_DARK, SICK, SICK_SOIL, SOIL,
@@ -17,7 +17,7 @@ GRID_X, GRID_Y = 4, 36
 TRAY_Y = 148
 TRAY_SLOTS = 6
 
-TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": DIM}
+TONE_COLORS = {**_BASE_TONE_COLORS, "neutral": DIM}
 
 
 def plot_rect(i):
@@ -125,8 +125,9 @@ class RoundScene(Scene):
             self.tray_scroll = i - TRAY_SLOTS + 1
         self.clamp_scroll()
 
-    def visible_seeds(self):
-        seeds = self.view_seeds()
+    def visible_seeds(self, seeds=None):
+        if seeds is None:
+            seeds = self.view_seeds()
         start = min(self.tray_scroll, max(0, len(seeds) - TRAY_SLOTS))
         return seeds[start:start + TRAY_SLOTS]
 
@@ -189,7 +190,9 @@ class RoundScene(Scene):
                 if run.chosen_plant is None:
                     self.choose_mode = not self.choose_mode
                     self.shovel_mode = False
-                    self.app.toast("CLICK A PLANTED PLOT TO CHOOSE IT")
+                    self.app.toast(
+                        "CLICK A PLANTED PLOT TO CHOOSE IT" if self.choose_mode else "CANCELLED"
+                    )
                 else:
                     self.app.toast("ALREADY CHOSEN THIS ROUND")
                 return True
@@ -310,13 +313,16 @@ class RoundScene(Scene):
         elif key in (pygame.K_LEFT, pygame.K_RIGHT):
             self.scroll_tray(-1 if key == pygame.K_LEFT else 1)
         elif pygame.K_1 <= key <= pygame.K_6:
-            seeds = self.view_seeds()
-            idx = self.tray_scroll + (key - pygame.K_1)
-            if idx < len(seeds):
-                sid = seeds[idx]
+            visible = self.visible_seeds()
+            slot = key - pygame.K_1
+            if slot < len(visible):
+                sid = visible[slot]
                 if self.run.seeds.get(sid, 0) > 0:
                     self.shovel_mode = False
+                    self.choose_mode = False
                     self.selected = sid
+                    if not self.run.can_plant(sid, self.in_cellar()):
+                        self.app.toast(self.plant_block_reason(sid))
 
     def _floaters_enabled(self):
         cfg = getattr(self.app, "settings_cfg", None)
@@ -345,7 +351,7 @@ class RoundScene(Scene):
                 self.app.toast("COMPOST HEAP! X2 VALUE FOR FINAL %dS!" % ev["window"], 2.5)
                 continue
             if kind == "capsule":
-                self.app.toast("TIME CAPSULE! +$%d FROM LAST 10S." % ev["amount"], 2.0)
+                self.app.toast("TIME CAPSULE! +$%s FROM LAST 10S." % fmt(ev["amount"]), 2.0)
                 continue
             if kind == "crossbreed":
                 if hasattr(self.app, "discover_crossbreed"):
@@ -466,8 +472,8 @@ class RoundScene(Scene):
             elif kind == "spread":
                 if show_floaters:
                     self.floaters.append([fx, fy, "SPREAD!", GOOD, 0.0])
-                parent = ev.get("source")
-                if parent is not None and parent < len(self.plant_list()):
+                    parent = ev.get("source")
+                    if parent is not None and parent < len(self.plant_list()):
                         px, py, pw, _ph = plot_rect(parent)
                         self.floaters.append([px + pw // 2, py + 8, "SPAWNED", GOOD, 0.0])
                 self.app.toast(
@@ -479,7 +485,7 @@ class RoundScene(Scene):
                 if show_floaters:
                     self.floaters.append([fx, fy, "EATEN!", BAD, 0.0])
                 self.app.toast(
-                    "A MAN-EATER ATE YOUR %s! +$%d BASE" % (ev["name"].upper(), ev.get("gained", 0)), 2.0)
+                    "A MAN-EATER ATE YOUR %s! +$%s BASE" % (ev["name"].upper(), fmt(ev.get("gained", 0))), 2.0)
             elif kind == "bloom":
                 if show_floaters:
                     self.floaters.append([fx, fy, "LUCKY!", GOOD, 0.0])
@@ -512,10 +518,17 @@ class RoundScene(Scene):
         draw_topbar(surf, run, timer=clock(run.time_left), mouse=mouse)
 
         twist = run.twist()
+        note = self.hazard_note() if run.started and not self.in_cellar() else ""
         if self.choose_mode:
             msg, col = "CHOOSE ONE PLANTED PLOT (ESC TO CANCEL).", ACCENT
         elif self.shovel_mode:
             msg, col = "SHOVEL ACTIVE: CLICK A PLANTED PLOT TO REMOVE IT (X TO CANCEL).", BAD
+        elif note:
+            # A hazard has left marks on the garden, which beats repeating the
+            # static twist blurb: the live status is the problem now.
+            active_twist = not run.weather_cleared and run.twist_id(run.round) != "none"
+            prefix = "%s: " % twist["name"].upper() if active_twist else ""
+            msg, col = prefix + note, (BAD if twist.get("boss") else SICK)
         elif twist.get("boss"):
             msg = "BOSS: %s! %s" % (twist["name"].upper(), twist.get("short", twist["desc"]).upper())
             col = BAD
@@ -528,10 +541,6 @@ class RoundScene(Scene):
             msg, col = "THE CELLAR: SELF-WATERING, WEATHERPROOF.", WATER
         elif not run.started:
             msg, col = "WEATHER: FAIR WEATHER - PLANT SEEDS, THEN PRESS START.", DIM
-        elif self.hazard_note():
-            # A hazard has left marks on the garden, which beats reminding the
-            # player how to click: the row of sick plots is the problem now.
-            msg, col = self.hazard_note(), SICK
         else:
             msg, col = "CLICK TO WATER; CLICK MATURE PLANTS TO HARVEST.", DIM
         gfx.draw_text(surf, gfx.fit_text(msg, CANVAS_W - 10), 5, 18, col)
@@ -582,22 +591,22 @@ class RoundScene(Scene):
             rcol = GOOD if (rid == "compost" and compost_now) else data.RARITY_COLORS[data.RELICS[rid]["rarity"]]
             gfx.draw_text(surf, gfx.fit_text(data.RELICS[rid]["name"] + plus + active_tag, 68),
                           248, ry, rcol)
-            if gfx.inside(mouse, (244, ry - 1, 72, 8)):
+            if gfx.inside(mouse, (244, ry - 1, 72, 9)):
                 relic_hover = rid
         if not run.relics:
             gfx.draw_wrapped(surf, "NO RELICS YET. BUY THEM IN THE SHOP.", 248, 48, 64, DIM)
         if "chosen_bloom" in run.relics and run.chosen_plant is None:
             gfx.draw_text(surf, "* CLICK RELIC", 248, 102, ACCENT)
         gfx.draw_text(surf, "SPEED x%.2f" % run.growth_speed(), 248, 110, TEXT)
-        gfx.draw_text(surf, "WATER %ds" % run.water_time(), 248, 120, WATER)
-        gfx.draw_text(surf, "SEEDS: %d" % sum(run.seeds.values()), 248, 130, TEXT)
+        gfx.draw_text(surf, "WATER %gs" % round(run.water_time(), 2), 248, 120, WATER)
+        gfx.draw_text(surf, "SEEDS: %s" % fmt(sum(run.seeds.values())), 248, 130, TEXT)
         # Resale lives on the packs screen now; a nudge here keeps players from
         # hunting for a sell button in the middle of a round.
         gfx.draw_text(surf, "SELL IN PACKS", 248, 138, DIM)
 
         gfx.panel(surf, 4, TRAY_Y, 208, 28)
         seeds = self.view_seeds()
-        visible = self.visible_seeds()
+        visible = self.visible_seeds(seeds)
         seed_hover = None
         for i, sid in enumerate(visible):
             r = self.tray_rect(i)
@@ -607,7 +616,11 @@ class RoundScene(Scene):
             gfx.rect(surf, border, *r)
             gfx.rect(surf, (54, 47, 80) if usable else (36, 31, 56), r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2)
             gfx.draw_sprite(surf, sid, r[0] + 1, r[1] + 5, 1)
-            gfx.draw_text(surf, "x%d" % count, r[0] + 14, r[1] + 3, TEXT if usable else DIM)
+            count_num = fmt(count)
+            badge = "x" + count_num
+            if gfx.text_width(badge) > 16:
+                badge = gfx.fit_text(count_num, 16, ellipsis="")
+            gfx.draw_text(surf, badge, r[0] + 14, r[1] + 3, TEXT if usable else DIM)
             gfx.draw_text(surf, str(i + 1), r[0] + 14, r[1] + 13, DIM)
             if gfx.inside(mouse, r):
                 seed_hover = sid
@@ -733,7 +746,7 @@ class RoundScene(Scene):
                     gfx.rect(surf, (52, 92, 46), x + 8, y + 11, w - 16, 11)
                     gfx.draw_text(surf, "CLEAR", x + w // 2, y + 14, TEXT, align="center")
                 elif self.selected:
-                    gfx.draw_text(surf, "NEEDS THE SHOVEL", x + w // 2, y + 26, DIM, align="center")
+                    gfx.draw_text(surf, "SHOVEL (X)", x + w // 2, y + 26, DIM, align="center")
                 return
             if not cellar and p.starlit:
                 # The dust itself twinkles in STARDUST rather than the harvest
@@ -832,8 +845,11 @@ class RoundScene(Scene):
             lines.append(("DISEASED: %d%% GROWTH, %d%% VALUE"
                           % (round(100 * grow_m), round(100 * yield_m)), SICK))
             lines.append(("SELLS AT %d%% AT THE BUZZER" % round(100 * sale_m), SICK))
-            lines.append(("SPREADS TO A NEIGHBOUR EVERY %ds"
-                          % int(run.twist().get("contagion", 0) or 0), BAD))
+            contagion = int(run.twist().get("contagion", 0) or 0)
+            if contagion > 0:
+                lines.append(("SPREADS TO A NEIGHBOUR EVERY %ds" % contagion, BAD))
+            else:
+                lines.append(("CONTAINED (WEATHER CLEARED)", DIM))
             lines.append(("SHOVEL IT - THE PLOT COMES BACK CLEAN", GOOD))
         if p.aphids:
             lines.append(("APHIDS: HARVEST HALVED", BAD))
@@ -842,7 +858,7 @@ class RoundScene(Scene):
             lines.append(("STARLIT: X1.5 HARVEST AND SALE", ACCENT))
             lines.append(("A METEOR REWROTE THIS CROP", DIM))
         if sp.get("mature_bonus"):
-            lines.append(("MATURE %dS: +$%d BASE" % (int(p.mature_time), int(p.mature_time) * sp["mature_bonus"]), WATER))
+            lines.append(("MATURE %dS: +$%s BASE" % (int(p.mature_time), fmt(int(p.mature_time) * sp["mature_bonus"])), WATER))
         if sp.get("crossbreed"):
             lines.append(("CROSSBREED - NO PACK SELLS IT", ACCENT))
         if sp.get("twist_growth", {}).get("sunny"):
@@ -855,8 +871,6 @@ class RoundScene(Scene):
             lines.append(("WINTER-HARDY IN FROST", WATER))
         if run.is_chosen(i, cellar):
             lines.append(("CHOSEN: 1.5X GROWTH, 2X HARVEST", ACCENT))
-        if self.shovel_mode:
-            lines.append(("CLICK TO REMOVE CROP", BAD))
         if sp.get("mutant"):
             lines.append(("MUTANT: " + sp["desc"], mutant_col))
         if "nocturnal" in sp["tags"]:
@@ -911,7 +925,7 @@ class RoundScene(Scene):
         ]
         if nxt:
             lines.append(("DOUBLES AT %d" % nxt, DIM))
-        elif not sp.get("mutant") and data.mutants_for(p.species):
+        if not sp.get("mutant") and data.mutants_for(p.species):
             lines.append(("MAY MUTATE AT %d+ HARVESTS" % data.mutation_threshold(p.species), mutant_col))
         if self.shovel_mode:
             lines.append(("DIG IT UP (NO SEED BACK)", BAD))

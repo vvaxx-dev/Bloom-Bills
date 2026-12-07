@@ -370,7 +370,7 @@ for _mid, _mutant in MUTANTS.items():
     _upkeep = int(round(_base.get("upkeep", 0) * _mutant.get("upkeep_mult", 1.0))) + _mutant.get("upkeep_add", 0)
     _entry = {
         "name": _mutant["name"],
-        "tags": list(_base["tags"]) + list(_mutant.get("tags_add", [])),
+        "tags": list(dict.fromkeys(list(_base["tags"]) + list(_mutant.get("tags_add", [])))),
         "grow": round(_base["grow"] * _mutant["grow_mult"], 2),
         "yield": int(round(_base["yield"] * _mutant["yield_mult"] + _mutant.get("yield_add", 0))),
         "sell": int(round(_base["sell"] * _mutant["sell_mult"])),
@@ -793,7 +793,7 @@ RELIC_SYNERGIES = {
                      "desc": "2+ CARNIVORES: +8% VALUE, OWL DROPS DOUBLE SEEDS."},
     "collector": {"distinct": True, "min": 5, "growth": 0.03, "power": 0.05, "all": True,
                   "desc": "5+ SPECIES: ALL +3% GROWTH, ALL RELICS +5% POWER."},
-    "stock_market": {"rarity": ("rare", "legendary"), "min": 3, "power": 0.10,
+    "stock_market": {"rarity": ("rare", "legendary", "exquisite"), "min": 3, "pick_weight": 0.10,
                      "desc": "3+ RARE/LEGENDARY CROPS: RARE PICKS WEIGH +10%."},
 }
 

@@ -28,32 +28,41 @@ class GameOverScene(Scene):
         gfx.rect(surf, (30, 22, 36), 0, 0, CANVAS_W, CANVAS_H)
         result = self.app.last_result or {}
         won = bool(result.get("won"))
-        if result.get("cause") == "snail":
+        cause = result.get("cause", "")
+        endless_loss = won and bool(result.get("endless")) and not bool(result.get("retired"))
+        clean_win = won and cause != "snail" and not endless_loss
+        if cause == "snail":
             headline = "THE ETERNAL SNAIL CAUGHT YOU"
+        elif clean_win:
+            headline = "THE FARM IS YOURS"
         else:
-            headline = "THE FARM IS YOURS" if won else "THE BILL COLLECTOR CAME"
-        gfx.draw_text(surf, headline, 160, 14, GOOD if won else ACCENT, scale=2, align="center")
+            headline = "THE BILL COLLECTOR CAME"
+        gfx.draw_text(surf, headline, 160, 14, GOOD if clean_win else ACCENT, scale=2, align="center")
         gfx.draw_text(
             surf,
             "ROUNDS: %s   BILLS PAID: %s" % (result.get("round", 0), result.get("quotas_paid", 0)),
             160, 40, TEXT, align="center",
         )
         gfx.draw_text(surf, "EARNED: $%s" % fmt(result.get("total_earned", 0)), 160, 51, TEXT, align="center")
-        if won:
+        if clean_win:
             gfx.draw_text(surf, "EVERY BILL PAID. THE BILL COLLECTOR GIVES UP.", 160, 64, GOOD, align="center")
         elif result.get("new_best"):
-            gfx.draw_text(surf, "NEW BEST ROUND!", 160, 64, ACCENT, align="center")
+            note = "NEW BEST ROUND! (DEED ALREADY WON)" if won else "NEW BEST ROUND!"
+            gfx.draw_text(surf, note, 160, 64, ACCENT, align="center")
+        elif won:
+            gfx.draw_text(surf, "ENDLESS ENDED - DEED ALREADY WON.", 160, 64, ACCENT, align="center")
         else:
             gfx.draw_text(surf, "BEST ROUND: %d" % self.app.profile["best_round"], 160, 64, DIM, align="center")
         # Moss closes the ledger in one line, kept short so it cannot compete
         # with the headline above it.
-        epitaph = (
-            "MOSS: SHE'D HAVE CROPPED THE OTHER PLOTS AND PAID IT ANYWAY."
-            if not won and not result.get("cause")
-            else "MOSS: I TOLD YOU TO KEEP STILL AROUND THAT SNAIL."
-            if result.get("cause") == "snail"
-            else "MOSS: NOW GO AND DO THE ROWS PROPERLY."
-        )
+        if cause == "snail":
+            epitaph = "MOSS: I TOLD YOU TO KEEP STILL AROUND THAT SNAIL."
+        elif clean_win:
+            epitaph = "MOSS: NOW GO AND DO THE ROWS PROPERLY."
+        elif endless_loss:
+            epitaph = "MOSS: YOU ALREADY OWNED THE PLACE. GOOD PUSH."
+        else:
+            epitaph = "MOSS: SHE'D HAVE CROPPED THE OTHER PLOTS AND PAID IT ANYWAY."
         gfx.draw_text(surf, gfx.fit_text(epitaph, CANVAS_W - 16), 160, 71, DIM, align="center")
 
         gfx.rect(surf, PANEL_DARK, 50, 78, 220, 1)

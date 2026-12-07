@@ -2,9 +2,10 @@
 
 from . import gfx
 from .formatting import fmt
-from .settings import ACCENT, BAD, CANVAS_W, DIM, PANEL, PANEL_DARK, PANEL_LIGHT, TEXT
+from .settings import ACCENT, BAD, CANVAS_W, DIM, GOOD, PANEL, PANEL_DARK, PANEL_LIGHT, TEXT
 
 TOPBAR_PAUSE_RECT = (296, 0, 24, 14)
+TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 
 
 def _lift(color, amount):

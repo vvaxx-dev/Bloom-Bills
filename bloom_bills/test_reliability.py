@@ -302,3 +302,65 @@ class EconomyEdgeTests(unittest.TestCase):
         run.perks['cash'] = 1
         run.end_round()
         self.assertGreater(run.last_summary['interest'], 0)
+
+    def test_save_sanitization_and_display_prefs_persistence(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'BLOOM_SAVE_DIR': tmp}):
+            saves = SaveManager()
+            saves.profile_path.write_text(json.dumps({
+                'settings': {'scale': True, 'borderless': False, 'fullscreen': True},
+                'tutorial_done': ['packs', 'packs', 'shop'],
+                'story_seen': ['haz-weeds', 'haz-weeds'],
+            }), encoding='utf-8')
+            profile = saves.load_profile()
+            self.assertEqual(profile['settings']['scale'], 6)
+            self.assertIs(profile['settings']['borderless'], False)
+            self.assertIs(profile['settings']['fullscreen'], True)
+            self.assertEqual(profile['tutorial_done'], ['packs', 'shop'])
+            self.assertEqual(profile['story_seen'], ['haz-weeds'])
+
+        with patch('bloom_bills.state.random.randrange', return_value=424242):
+            self.assertEqual(Run(seed=True).seed, 424242)
+        p = Plot.from_dict({
+            'species': 'daisy', 'progress': -5, 'water_left': -1, 'water_cd': -2,
+            'harvests': -3, 'fed': -4, 'gorged': -5, 'bloom': 0.2,
+            'creep_cd': -1, 'mature_time': -6,
+        })
+        self.assertEqual(p.progress, 0.0)
+        self.assertEqual(p.harvests, 0)
+        self.assertEqual(p.bloom, 1.0)
+        self.assertEqual(p.mature_time, 0.0)
+
+        restored = Run.from_dict({
+            'perks': {'insurance': 1},
+            'insurance_used': True,
+            'relics': ['green_thumb', 'green_thumb', 'beehive'],
+            'shop_offers': ['clover', 'almanac', 'big_can', 'beehive', 'fertilizer'],
+            'free_offer': 4,
+            'story_beats': ['arc-1', 'arc-1'],
+        })
+        self.assertEqual(restored.relics, ['green_thumb', 'beehive'])
+        self.assertEqual(len(restored.shop_offers), restored.relic_offer_slots())
+        self.assertIsNone(restored.free_offer)
+        self.assertEqual(restored.bill_waivers, 0)
+        self.assertEqual(restored.story_beats, ['arc-1'])
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'BLOOM_SAVE_DIR': tmp}):
+            try:
+                app = App()
+                app.toggle_borderless()
+                self.assertIs(app.saves.load_profile()['settings']['borderless'], False)
+                app.toggle_fullscreen()
+                self.assertIs(app.saves.load_profile()['settings']['fullscreen'], True)
+                # Retired runs are not written back by save_run().
+                app.new_run()
+                app.saves.clear_run()
+                app.run.retired = True
+                app.save_run()
+                self.assertFalse(app.saves.run_path.exists())
+                # Cached scaled surface is reused across repeated present() calls.
+                app.present()
+                first_scaled = app._scaled_surface
+                app.present()
+                self.assertIs(app._scaled_surface, first_scaled)
+            finally:
+                pygame.quit()

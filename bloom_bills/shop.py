@@ -5,11 +5,10 @@ import pygame
 from . import data, gfx
 from .formatting import fmt
 from .gfx import Button
-from .scene import Scene, draw_topbar
+from .scene import Scene, TONE_COLORS, draw_topbar
 from .settings import ACCENT, BAD, BG, CANVAS_H, CANVAS_W, DIM, GOOD, MAX_PLOTS, PANEL, PANEL_DARK, PANEL_LIGHT, TEXT
 
 FORECAST_RECT = (152, 150, 98, 26)
-TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 
 
 class ShopScene(Scene):
@@ -183,9 +182,7 @@ class ShopScene(Scene):
             gfx.rect(surf, col, x + 5, y + 5, 16, 16)
             gfx.rect(surf, PANEL_DARK, x + 6, y + 6, 14, 14)
             gfx.draw_sprite(surf, rid, x + 7, y + 7)
-            name = rel["name"]
-            while len(name) > 1 and gfx.text_width(name) > card_w - 27:
-                name = name[:-1]
+            name = gfx.fit_text(rel["name"], card_w - 27, ellipsis="")
             gfx.draw_text(surf, name, x + 25, y + 6, TEXT)
             gfx.draw_text(surf, rel["rarity"], x + 25, y + 14, col)
             for line_no, line in enumerate(gfx.wrap(rel["desc"], card_w - 12)[:7]):
@@ -212,7 +209,9 @@ class ShopScene(Scene):
                 orig = display_order[pos]
                 rel = data.RELICS[run.relics[orig]]
                 gfx.rect(surf, data.RARITY_COLORS[rel["rarity"]], x, 125, slot_w, 1)
-                lines = gfx.wrap(rel["name"], slot_w - 6)
+                lines = gfx.wrap(rel["name"], slot_w - 2)
+                if len(lines) > 2:
+                    lines = [lines[0], gfx.fit_text(" ".join(lines[1:]), slot_w - 2)]
                 for k, line in enumerate(lines[:2]):
                     gfx.draw_text(surf, line, x + slot_w // 2, 128 + k * 7, TEXT, align="center")
                 self.sell_buttons[pos].draw(surf, self.mouse)

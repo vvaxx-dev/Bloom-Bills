@@ -5,7 +5,7 @@ import pygame
 from . import data, gfx
 from .formatting import fmt
 from .gfx import Button
-from .scene import Scene, draw_topbar
+from .scene import Scene, TONE_COLORS, draw_topbar
 from .settings import ACCENT, BAD, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT, WATER
 
 SEED_COLS, SEED_ROWS = 4, 2
@@ -37,8 +37,6 @@ SEED_TILE_H = 14
 SELL_Y = SEED_BOX[1] + 43
 SELL_ONE_BTN = (SEED_BOX[0] + 2, SELL_Y, 66, 8)
 SELL_ALL_BTN = (SEED_BOX[0] + 70, SELL_Y, 66, 8)
-
-TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 
 
 class PacksScene(Scene):
@@ -190,12 +188,15 @@ class PacksScene(Scene):
 
     def pack_lines(self, kind, index=None):
         pack = data.PACKS[kind]
-        total = sum(pack["pool"].values())
+        ids, weights = self.run.pack_weights(kind)
+        weight_map = dict(zip(ids, weights))
+        total = sum(weights) or 1.0
         lines = [(pack["name"].upper() + ":", DIM)]
-        if pack.get("luck"):
-            lines.append(("RARE SEEDS x%s LIKELIER" % fmt(pack["luck"]), ACCENT))
-        for sid in data.sort_by_rarity(list(pack["pool"])):
-            w = pack["pool"][sid]
+        luck = self.run._effects_product("pack_luck") * pack.get("luck", 1.0)
+        if luck > 1.0:
+            lines.append(("RARE SEEDS x%g LIKELIER" % round(luck, 2), ACCENT))
+        for sid in data.sort_by_rarity(ids):
+            w = weight_map[sid]
             sp = data.PLANTS[sid]
             lines.append(("%s %d%%" % (sp["name"], round(100 * w / total)), data.RARITY_COLORS[sp["rarity"]]))
         if index == 0:
@@ -266,7 +267,24 @@ class PacksScene(Scene):
         self.sell_seed(all_of=False)
 
     def sell_all(self):
-        self.sell_seed(all_of=True)
+        sid, owned, price = self.sell_target()
+        if not sid or owned <= 0:
+            self.sell_seed(all_of=True)
+            return
+        sp = data.PLANTS[sid]
+        risky = owned > 1 or sp["rarity"] in ("rare", "legendary", "exquisite")
+        if risky and hasattr(self.app, "ask_confirm"):
+            self.app.ask_confirm(
+                "SELL ALL SEEDS?",
+                "SELL %s %s SEED%s FOR $%s?" % (
+                    fmt(owned), sp["name"].upper(), "" if owned == 1 else "S", fmt(price * owned),
+                ),
+                lambda: self.sell_seed(all_of=True),
+                confirm_label="SELL ALL",
+                danger=True,
+            )
+        else:
+            self.sell_seed(all_of=True)
 
     def forecast_lines(self):
         """The forecast tooltip for the round about to start.
@@ -431,8 +449,16 @@ class PacksScene(Scene):
                     started=True,
                 )
                 gfx.draw_sprite(surf, sid, x + 19, y + 4, 2, anim=anim)
-                gfx.draw_text(surf, sp["name"], x + 31, y + 32, TEXT, align="center")
-                gfx.draw_text(surf, sp["rarity"], x + 31, y + 41, col, align="center")
+                name_lines = gfx.wrap(sp["name"], 58)
+                if len(name_lines) <= 1:
+                    gfx.draw_text(surf, gfx.fit_text(sp["name"], 58), x + 31, y + 32, TEXT, align="center")
+                    gfx.draw_text(surf, sp["rarity"], x + 31, y + 41, col, align="center")
+                else:
+                    if len(name_lines) > 2:
+                        name_lines = [name_lines[0], gfx.fit_text(" ".join(name_lines[1:]), 58)]
+                    gfx.draw_text(surf, name_lines[0], x + 31, y + 30, TEXT, align="center")
+                    gfx.draw_text(surf, name_lines[1], x + 31, y + 37, TEXT, align="center")
+                    gfx.draw_text(surf, sp["rarity"], x + 31, y + 45, col, align="center")
         else:
             gfx.draw_text(surf, "OPEN A PACK TO SEE", 212, 48, DIM, align="center")
             gfx.draw_text(surf, "WHAT YOU GET", 212, 58, DIM, align="center")
@@ -464,7 +490,11 @@ class PacksScene(Scene):
             gfx.rect(surf, ACCENT if picked else PANEL_DARK, *r)
             gfx.rect(surf, (54, 47, 80) if count else (36, 31, 56), r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2)
             gfx.draw_sprite(surf, sid, r[0] + 1, r[1] + 1, 1)
-            gfx.draw_text(surf, "x%d" % count, r[0] + 15, r[1] + 4, TEXT if count else DIM)
+            count_num = fmt(count)
+            badge = "x" + count_num
+            if gfx.text_width(badge) > 16:
+                badge = gfx.fit_text(count_num, 16, ellipsis="")
+            gfx.draw_text(surf, badge, r[0] + 15, r[1] + 4, TEXT if count else DIM)
             if gfx.inside(self.mouse, r):
                 seed_hover = sid
         self.sell_one_btn.draw(surf, self.mouse)

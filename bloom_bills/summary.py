@@ -5,15 +5,12 @@ import pygame
 from . import gfx
 from .formatting import fmt
 from .gfx import Button
-from .scene import Scene, draw_topbar
+from .scene import Scene, TONE_COLORS, draw_topbar
 from .settings import ACCENT, BAD, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT, WATER, WEED, WIN_QUOTAS
-
-TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 
 
 class SummaryScene(Scene):
     def on_enter(self):
-        summary = self.run.last_summary or {}
         pending = bool(self.run.pending_bill)
         if pending:
             bill = self.run.pending_bill
@@ -92,7 +89,7 @@ class SummaryScene(Scene):
         upkeep_assessed = int(summary.get("upkeep_assessed", upkeep))
         weed_fee_assessed = int(summary.get("weed_fee_assessed", weed_fee))
         rate_pct = int(round(run.interest_rate() * 100))
-        net = summary.get("net", harvest + sale + interest - upkeep)
+        net = summary.get("net", harvest + sale + interest - upkeep - weed_fee)
 
         ry = ly + 16
         gfx.draw_text(surf, "HARVESTS", lx + 6, ry, DIM)

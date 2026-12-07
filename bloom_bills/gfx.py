@@ -161,7 +161,7 @@ def plant_anim_style(species_id, species_meta=None, stage_sprite=None):
     """Classify a plant into a movement archetype based on its growth stage and family."""
     if stage_sprite == "seed":
         return "seed"
-    if stage_sprite in ("sprout", "leafy") or stage_sprite.endswith(("_sprout", "_leafy")):
+    if stage_sprite and (stage_sprite in ("sprout", "leafy") or stage_sprite.endswith(("_sprout", "_leafy"))):
         return "sprout"
     meta = species_meta or {}
     base = meta.get("base", species_id)
@@ -219,10 +219,6 @@ def plant_anim(t, index=0, style="flower", started=False, ripe=False, speed=1.0,
         elif pulse < -0.52:
             stretch = -1
         dx0 = int(round(math.sin(w * 0.65) * 0.8)) + breeze
-    elif style == "tree":
-        # Grounded woody trunk with counter-rustling leafy crown.
-        dx0 = int(round(math.sin(w * 1.15) * (1.15 + 0.5 * abs(wind)))) + breeze
-        dx1 = int(round(math.sin(w * 1.15 + 1.9) * 0.9)) + breeze
     elif style == "cactus":
         # Mostly stoic, with an occasional proud desert shimmy.
         burst = math.sin(w * 0.75)

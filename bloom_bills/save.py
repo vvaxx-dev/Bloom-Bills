@@ -7,9 +7,12 @@ import tempfile
 
 from . import data
 from .paths import save_dir
-from .serialization import clean_nonfinite
+from .serialization import clean_nonfinite, safe_int
 
-SETTINGS_DEFAULT = {"confirmations": True, "floaters": True, "auto_harvest": False, "scale": 6}
+SETTINGS_DEFAULT = {
+    "confirmations": True, "floaters": True, "auto_harvest": False,
+    "scale": 6, "borderless": True, "fullscreen": False,
+}
 PROFILE_DEFAULT = {
     "v": 1, "heirlooms": 0, "perks": {}, "best_round": 0, "runs": 0, "wins": 0,
     "settings": SETTINGS_DEFAULT.copy(), "harvested": {}, "tutorial_done": [],
@@ -84,39 +87,28 @@ class SaveManager:
             profile.setdefault(key, value.copy() if isinstance(value, (dict, list)) else value)
 
         for key in ("v", "heirlooms", "best_round", "runs", "wins"):
-            val = profile.get(key)
-            if isinstance(val, bool):
-                profile[key] = PROFILE_DEFAULT[key]
-            else:
-                try:
-                    profile[key] = max(0, int(val))
-                except (TypeError, ValueError, OverflowError):
-                    profile[key] = PROFILE_DEFAULT[key]
+            profile[key] = max(0, safe_int(profile.get(key), PROFILE_DEFAULT[key]))
 
         raw_perks = profile.get("perks")
         clean_perks = {}
         if isinstance(raw_perks, dict):
             for key, value in raw_perks.items():
-                if key in data.PERKS and not isinstance(value, bool):
-                    try:
-                        clean_perks[key] = max(0, min(data.PERKS[key]["max"], int(value)))
-                    except (TypeError, ValueError, OverflowError):
-                        pass
+                if key in data.PERKS:
+                    level = safe_int(value, None)
+                    if level is not None:
+                        clean_perks[key] = max(0, min(data.PERKS[key]["max"], level))
         profile["perks"] = clean_perks
 
         raw_settings = profile.get("settings")
         merged_settings = dict(SETTINGS_DEFAULT)
         if isinstance(raw_settings, dict):
-            for key in ("confirmations", "floaters", "auto_harvest"):
+            for key in ("confirmations", "floaters", "auto_harvest", "borderless", "fullscreen"):
                 value = raw_settings.get(key, SETTINGS_DEFAULT[key])
                 if isinstance(value, bool):
                     merged_settings[key] = value
                 elif isinstance(value, int) and value in (0, 1):
                     merged_settings[key] = bool(value)
-            try:
-                merged_settings["scale"] = max(2, min(8, int(raw_settings.get("scale", 6))))
-            except (TypeError, ValueError, OverflowError):
-                merged_settings["scale"] = 6
+            merged_settings["scale"] = max(2, min(8, safe_int(raw_settings.get("scale", 6), 6)))
         profile["settings"] = merged_settings
 
         raw_harvested = profile.get("harvested")
@@ -136,16 +128,13 @@ class SaveManager:
             x for x in completed if isinstance(x, str) and x
         )) if isinstance(completed, list) else []
         raw_tutorial = profile.get("tutorial_done")
-        profile["tutorial_done"] = (
-            [str(x) for x in raw_tutorial if isinstance(x, str)]
-            if isinstance(raw_tutorial, list) else []
-        )
-        if "story_seen" in profile:
-            raw_story = profile.get("story_seen")
-            profile["story_seen"] = (
-                [str(x) for x in raw_story if isinstance(x, str)]
-                if isinstance(raw_story, list) else []
-            )
+        profile["tutorial_done"] = list(dict.fromkeys(
+            str(x) for x in raw_tutorial if isinstance(x, str)
+        )) if isinstance(raw_tutorial, list) else []
+        raw_story = profile.get("story_seen")
+        profile["story_seen"] = list(dict.fromkeys(
+            str(x) for x in raw_story if isinstance(x, str)
+        )) if isinstance(raw_story, list) else []
         return profile
 
     def save_profile(self, profile):

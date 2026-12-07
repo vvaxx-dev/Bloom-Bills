@@ -48,7 +48,7 @@ class VictoryScene(Scene):
 
         gfx.draw_text(surf, "THE FARM IS YOURS", CANVAS_W // 2, 24, GOOD, scale=2, align="center")
         gfx.draw_text(surf, "EVERY BILL PAID. THE COLLECTOR GIVES UP.", CANVAS_W // 2, 42, GOOD, align="center")
-        gfx.draw_text(surf, "MOSS: THIRTY-SIX YEARS OF HERS, AND EIGHT ROUNDS OF YOURS. NOT BAD.",
+        gfx.draw_text(surf, "MOSS: THIRTY-SIX YEARS OF HERS, AND EIGHT BILLS OF YOURS. NOT BAD.",
                       CANVAS_W // 2, 49, DIM, align="center")
 
         # Moss's line gets its own row, and the divider and the three stat lines

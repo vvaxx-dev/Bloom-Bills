@@ -13,7 +13,8 @@ import uuid
 from fractions import Fraction
 
 from . import data
-from .serialization import clean_nonfinite
+from .formatting import fmt
+from .serialization import clean_nonfinite, safe_float as _safe_float, safe_int as _safe_int
 from .settings import (
     APHID_SALE, APHID_YIELD, BASE_FREE_PACKS, BOSS_EVERY, CELLAR_PLOTS, CELLAR_PRICE,
     CELLAR_SPEED, CLEAR_SKIES_CHANCE, COLS, CONTAGION_CHANCE, CRITTER_FEED_VALUE,
@@ -28,34 +29,6 @@ from .settings import (
 )
 
 MAX_EVENTS = 300
-
-
-def _safe_int(value, default=0):
-    """Coerce a saved scalar to int, falling back to `default` for junk.
-
-    Save files are player-editable JSON and older builds may have written
-    other shapes, so every field read back from run.json goes through this
-    instead of a bare int() that would throw and cost the player the run.
-    Booleans are rejected: bool is an int subclass, but `True` stored in a
-    money field must not quietly become 1.
-    """
-    if isinstance(value, bool):
-        return default
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def _safe_float(value, default=0.0):
-    """The float twin of `_safe_int`."""
-    if isinstance(value, bool):
-        return default
-    try:
-        result = float(value)
-        return result if math.isfinite(result) else default
-    except (TypeError, ValueError, OverflowError):
-        return default
 
 
 def _scaled_price(base, factors):
@@ -154,15 +127,15 @@ class Plot:
             species = None
         return cls(
             species,
-            _safe_float(d.get("progress", 0)),
-            _safe_float(d.get("water_left", 0)),
-            _safe_float(d.get("water_cd", 0)),
-            _safe_int(d.get("harvests", 0)),
-            _safe_int(d.get("fed", 0)),
-            _safe_float(d.get("gorged", 0)),
-            _safe_float(d.get("bloom", 1.0), 1.0),
-            _safe_float(d.get("creep_cd", 0)),
-            _safe_float(d.get("mature_time", 0.0)),
+            max(0.0, _safe_float(d.get("progress", 0))),
+            max(0.0, _safe_float(d.get("water_left", 0))),
+            max(0.0, _safe_float(d.get("water_cd", 0))),
+            max(0, _safe_int(d.get("harvests", 0))),
+            max(0, _safe_int(d.get("fed", 0))),
+            max(0.0, _safe_float(d.get("gorged", 0))),
+            max(1.0, _safe_float(d.get("bloom", 1.0), 1.0)),
+            max(0.0, _safe_float(d.get("creep_cd", 0))),
+            max(0.0, _safe_float(d.get("mature_time", 0.0))),
             bool(d.get("sick", False)),
             bool(d.get("aphids", False)),
             bool(d.get("starlit", False)),
@@ -178,10 +151,8 @@ class Run:
         # `seed * <prime>` arithmetic, so a junky or missing value falls back
         # to a fresh random seed rather than crashing later in `twist_id`.
         self.run_id = uuid.uuid4().hex
-        try:
-            self.seed = int(seed)
-        except (TypeError, ValueError, OverflowError):
-            self.seed = random.randrange(1, 1 << 30)
+        parsed_seed = _safe_int(seed, None)
+        self.seed = parsed_seed if parsed_seed is not None else random.randrange(1, 1 << 30)
         self.rng = random.Random(self.seed)
         if not isinstance(perks, dict):
             perks = {}
@@ -246,6 +217,7 @@ class Run:
         # price (which made relic resale arbitrage against the price ladder).
         self._relic_paid = {}
         self._effects_cache = (None, ())
+        self._synergy_cache = (None, (), frozenset())
         # twist_id is a pure function of (seed, round) but rebuilds a
         # random.Random on every call, and it is consulted many times per
         # frame through twist(). Memoized per instance; keyed by seed so a
@@ -393,8 +365,9 @@ class Run:
     def _planted_species(self):
         return [p.species for group in (self.plots, self.cellar_plots) for p in group if p.species]
 
-    def _synergy_count(self, syn):
-        planted = self._planted_species()
+    def _synergy_count(self, syn, planted=None):
+        if planted is None:
+            planted = self._planted_species()
         if syn.get("mono"):
             return len(planted) if planted and len(set(planted)) == 1 else 0
         if syn.get("distinct"):
@@ -412,23 +385,36 @@ class Run:
             return sum(1 for sid in planted if sid == species or data.PLANTS[sid].get("base") == species)
         return 0
 
-    def _synergy_active(self, syn):
-        if syn.get("weather") and not self.twist().get(syn["weather"]):
-            return False
-        return self._synergy_count(syn) >= syn.get("min", 1)
+    def _synergy_active(self, syn, planted=None, twist=None):
+        if syn.get("weather"):
+            tw = self.twist() if twist is None else twist
+            if not tw.get(syn["weather"]):
+                return False
+        return self._synergy_count(syn, planted) >= syn.get("min", 1)
+
+    def _synergy_snapshot(self):
+        surface = tuple(p.species for p in self.plots)
+        cellar = tuple(p.species for p in self.cellar_plots)
+        key = (surface, cellar, tuple(self.relics), self._effective_twist_id())
+        if self._synergy_cache[0] != key:
+            planted = [sid for sid in surface if sid] + [sid for sid in cellar if sid]
+            twist = self.twist()
+            out = []
+            for rid in self.relics:
+                syn = data.RELIC_SYNERGIES.get(rid)
+                if syn and self._synergy_active(syn, planted, twist):
+                    out.append((rid, syn))
+            pairs = tuple(out)
+            self._synergy_cache = (key, pairs, frozenset(rid for rid, _syn in pairs))
+        return self._synergy_cache[1], self._synergy_cache[2]
 
     def active_synergies(self):
         """Return `(relic_id, synergy)` pairs currently lit up by the garden."""
-        out = []
-        for rid in self.relics:
-            syn = data.RELIC_SYNERGIES.get(rid)
-            if syn and self._synergy_active(syn):
-                out.append((rid, syn))
-        return out
+        return list(self._synergy_snapshot()[0])
 
     def active_synergy_ids(self):
         """Set of owned relic ids whose plant pairing is currently active."""
-        return {rid for rid, _syn in self.active_synergies()}
+        return set(self._synergy_snapshot()[1])
 
     @staticmethod
     def _synergy_matches_plant(syn, species):
@@ -449,32 +435,32 @@ class Run:
         return False
 
     def relic_power(self):
-        """Global multiplier on relic-derived growth from The Collector."""
+        """Global multiplier on relic-derived power from The Collector."""
         power = 1.0 + self._sum("relic_power") * len(set(self._planted_species()))
-        syn = data.RELIC_SYNERGIES.get("collector")
-        if syn and self._synergy_active(syn):
-            # Five or more species make the collection itself stronger.
-            power = 1.0 + (power - 1.0) * (1.0 + syn.get("power", 0.0))
+        _pairs, active_ids = self._synergy_snapshot()
+        if "collector" in active_ids:
+            # Five or more species boost every relic's power by +5%.
+            power *= 1.0 + data.RELIC_SYNERGIES["collector"].get("power", 0.0)
         return power
 
     def _relic_scale(self, rid):
         """How strongly one relic's harvest effects apply this instant."""
         scale = self.relic_power()
-        syn = data.RELIC_SYNERGIES.get(rid)
-        if syn and self._synergy_active(syn):
-            scale *= 1.0 + syn.get("power", 0.0)
+        _pairs, active_ids = self._synergy_snapshot()
+        if rid in active_ids:
+            scale *= 1.0 + data.RELIC_SYNERGIES[rid].get("power", 0.0)
         return scale
 
     def synergy_growth(self, species):
         bonus = 0.0
-        for _rid, syn in self.active_synergies():
+        for _rid, syn in self._synergy_snapshot()[0]:
             if self._synergy_matches_plant(syn, species):
                 bonus += syn.get("growth", 0.0)
         return bonus
 
     def synergy_harvest(self, species):
         bonus = 0.0
-        for _rid, syn in self.active_synergies():
+        for _rid, syn in self._synergy_snapshot()[0]:
             if self._synergy_matches_plant(syn, species):
                 bonus += syn.get("harvest", 0.0)
         return bonus
@@ -778,7 +764,9 @@ class Run:
         # The plant side of a pairing: matching crops pay a little more.
         mult *= 1.0 + self.synergy_harvest(plot.species)
         if sp.get("mutant"):
-            mult *= 1.0 + self._sum("mutant_bonus")
+            bonus = self._sum("mutant_bonus")
+            if bonus:
+                mult *= 1.0 + bonus * self._relic_scale("mutagen")
         if self.compost_active():
             mult *= self.compost_mult()
         mult *= 1.0 + 0.10 * self.perk("yield")
@@ -808,7 +796,7 @@ class Run:
         """
         plot_list = self.cellar_plots if cellar else self.plots
         species = plot_list[i].species if 0 <= i < len(plot_list) else None
-        if species and data.PLANTS[species].get("pays", True) is False:
+        if not species or data.PLANTS[species].get("pays", True) is False:
             return 0
         chips, mult = self.harvest_breakdown(i, cellar)
         return max(1, int(math.floor(chips * min(mult, 1e250) + 0.5)))
@@ -831,7 +819,8 @@ class Run:
     def pack_price(self, kind):
         return _scaled_price(data.PACKS[kind]["cost"], [(PRICE_GROWTH, self.round - 1)])
 
-    def draw_seed(self, kind):
+    def pack_weights(self, kind):
+        """Return `(seed_ids, weights)` for pack `kind` with pack and relic luck applied."""
         luck = self._effects_product("pack_luck") * data.PACKS[kind].get("luck", 1.0)
         pool = data.PACKS[kind]["pool"]
         ids = list(pool)
@@ -839,6 +828,10 @@ class Run:
             pool[sid] * (luck if data.PLANTS[sid]["rarity"] in ("rare", "legendary") else 1.0)
             for sid in ids
         ]
+        return ids, weights
+
+    def draw_seed(self, kind):
+        ids, weights = self.pack_weights(kind)
         return self.rng.choices(ids, weights)[0]
 
     def open_pack(self):
@@ -887,7 +880,11 @@ class Run:
         if ground.weed and not cellar:
             # Weedy soil has to be dug out first; the seed stays in the tray.
             return False
-        self.seeds[species] -= 1
+        left = self.seeds[species] - 1
+        if left > 0:
+            self.seeds[species] = left
+        else:
+            self.seeds.pop(species, None)
         planted = self._starting_mutation(species)
         # Stardust left by a meteor survives the planting and carries into the
         # new crop, so a strike on bare ground is an investment, not a miss.
@@ -979,7 +976,7 @@ class Run:
         return True, "Removed %s." % name
 
     def _starting_mutation(self, species):
-        chance = self._sum("mutate_on_plant")
+        chance = self._sum("mutate_on_plant") * self._relic_scale("mutagen")
         if chance <= 0 or self.rng.random() >= chance:
             return species
         options = data.mutants_for(species)
@@ -1061,7 +1058,7 @@ class Run:
         syn = data.RELIC_SYNERGIES["stock_market"]
         boost = self._synergy_active(syn)
         weights = [
-            1.0 + syn.get("power", 0.0)
+            1.0 + syn.get("pick_weight", 0.0)
             if boost and data.PLANTS[sid].get("rarity") in syn["rarity"] else 1.0
             for sid in pool
         ]
@@ -1524,20 +1521,21 @@ class Run:
             self._grant_owl_seed()
 
     def _grant_owl_seed(self):
+        planted = set(self._planted_species())
         pool = [sid for sid, count in self.seeds.items() if count > 0 and sid in data.PLANTS]
         # The owl never hands out crossbreeds or mutants - those seeds are
         # earned by cross-pollination and mutation alone - and never duplicates
         # a species already growing somewhere in the garden.
         pool = [sid for sid in pool
-                if not data.PLANTS[sid].get("crossbreed")
+                if sid not in planted
+                and not data.PLANTS[sid].get("crossbreed")
                 and not data.PLANTS[sid].get("mutant")]
         if not pool:
             pool = [sid for sid in data.SURFACE_PLANTS
                     if sid in data.PLANTS
+                    and sid not in planted
                     and not data.PLANTS[sid].get("crossbreed")
                     and not data.PLANTS[sid].get("mutant")]
-        planted = set(self._planted_species())
-        pool = [sid for sid in pool if sid not in planted]
         if not pool:
             return
         sid = self.rng.choice(sorted(set(pool)))
@@ -1549,7 +1547,7 @@ class Run:
     def critter_eaten(self, i, species=None, cellar=False):
         """A Venus Flytrap snapped up an ambient critter: feed its next harvest."""
         plot_list = self.cellar_plots if cellar else self.plots
-        if self.phase != "round" or self.finished or not 0 <= i < len(plot_list):
+        if self.phase != "round" or not self.started or self.finished or not 0 <= i < len(plot_list):
             return False
         plot = plot_list[i]
         if not plot.species or not data.PLANTS[plot.species].get("feed") or self.plant_disabled(i, cellar):
@@ -1575,10 +1573,11 @@ class Run:
         """Roll cross-pollination for the plant about to be harvested.
 
         Parents must stand in orthogonally adjacent plots on the same board
-        (above, below, left or right) under the recipe's weather/season.
-        Every eligible neighbour pair rolls independently, and there is no
-        per-round cap: each harvest of either parent is a fresh chance.
-        Returns the child species id on success, else None.
+        (above, below, left or right) under the recipe's weather/season, or
+        directly above/below between surface and cellar. Eligible neighbour
+        pairs are rolled in order until one succeeds (at most one child seed
+        per harvest), with no per-round cap. Returns the child species id on
+        success, else None.
         """
         plot_list = self.cellar_plots if cellar else self.plots
         if not 0 <= i < len(plot_list) or not plot_list[i].species:
@@ -1773,19 +1772,22 @@ class Run:
         chance = sp.get("spread", 0.0) * MYCELIUM_CREEP_SHARE
         if chance <= 0 or self.rng.random() >= chance:
             return False
-        front = self._patch_front(plot_list, cellar, i)
+        front = self._patch_front(
+            plot_list, cellar, near=i, candidates=self.mycelium_network(i, cellar),
+        )
         if front is None:
             return False
         return self._creep_from(plot_list, front, cellar, 1.0)
 
-    def _patch_front(self, plot_list, cellar, near=None):
+    def _patch_front(self, plot_list, cellar, near=None, candidates=None):
         """The mycelium plot that should grow next: the patch's outer edge.
 
         Growth stems from whichever member has the most room around it, which
         makes the fungus expand as a blob instead of backfilling gaps behind
         the front. Ties go to the plot nearest `near`, then to the lower index.
         """
-        ready = [j for j in range(len(plot_list)) if self._can_creep(plot_list, j, cellar)]
+        scope = range(len(plot_list)) if candidates is None else candidates
+        ready = [j for j in scope if self._can_creep(plot_list, j, cellar)]
         if not ready:
             return None
         anchor = None
@@ -1796,7 +1798,7 @@ class Run:
             dist = 0 if anchor is None else abs(r - anchor[0]) + abs(c - anchor[1])
             room = sum(1 for n in self.neighbours(j, cellar)
                        if plot_list[n].species is None and not plot_list[n].weed and not plot_list[n].starlit)
-            return (room, -dist, j)
+            return (room, -dist, -j)
         return max(ready, key=key)
 
     def _creep_patches(self, plot_list, cellar, dt):
@@ -1818,8 +1820,10 @@ class Run:
                 continue
             p.creep_cd = min(MYCELIUM_CREEP_TIME, p.creep_cd + dt)
         while True:
-            front = self._patch_front(plot_list, cellar)
-            if front is None or plot_list[front].creep_cd < MYCELIUM_CREEP_TIME:
+            ready = [i for i, p in enumerate(plot_list)
+                     if p.creep_cd >= MYCELIUM_CREEP_TIME and self._can_creep(plot_list, i, cellar)]
+            front = self._patch_front(plot_list, cellar, candidates=ready)
+            if front is None:
                 break
             if not self._creep_from(plot_list, front, cellar, 1.0):
                 break
@@ -2000,7 +2004,7 @@ class Run:
         """Price of relic `rid` for the current round; rare relics scale slightly steeper."""
         rarity = data.RELICS[rid]["rarity"]
         rarity_mult = {"common": 1.0, "uncommon": 1.2, "rare": 1.45, "legendary": 1.6, "exquisite": 1.8}[rarity]
-        growth = RARE_RELIC_PRICE_GROWTH if rarity in ("rare", "exquisite") else RELIC_PRICE_GROWTH
+        growth = RARE_RELIC_PRICE_GROWTH if rarity in ("rare", "legendary", "exquisite") else RELIC_PRICE_GROWTH
         return _scaled_price(data.RELICS[rid]["cost"] * rarity_mult, [(growth, self.round - 1), (0.85 if self.perk("relics") >= 1 else 1.0, 1)])
 
     def relic_offer_price(self, index):
@@ -2062,7 +2066,7 @@ class Run:
         paid = self._relic_paid.pop(rid, None)
         refund = self.relic_refund(rid, paid)
         self.money += refund
-        return True, "Sold %s for $%d!" % (data.RELICS[rid]["name"], refund), refund
+        return True, "Sold %s for $%s!" % (data.RELICS[rid]["name"], fmt(refund)), refund
 
     def seed_price(self, species):
         """Cash one unplanted seed fetches: a slice of the grown plant's sale value.
@@ -2081,7 +2085,10 @@ class Run:
         owned = self.seeds.get(species, 0)
         if species not in data.PLANTS or owned <= 0:
             return False, "No seeds to sell.", 0
-        count = max(1, min(int(count), owned))
+        req = _safe_int(count, 0)
+        if req <= 0:
+            return False, "Nothing to sell.", 0
+        count = min(req, owned)
         unit = self.seed_price(species)
         refund = unit * count
         left = owned - count
@@ -2091,7 +2098,7 @@ class Run:
             self.seeds.pop(species, None)
         self.money += refund
         name = data.PLANTS[species]["name"]
-        return True, "Sold %d %s seed%s for $%d!" % (count, name, "" if count == 1 else "s", refund), refund
+        return True, "Sold %s %s seed%s for $%s!" % (fmt(count), name, "" if count == 1 else "s", fmt(refund)), refund
 
     def plot_price(self):
         return _scaled_price(PLOT_BASE_PRICE, [(PLOT_PRICE_GROWTH, self.plots_bought)])
@@ -2196,8 +2203,9 @@ class Run:
             run.cellar_plots = cellar[:MAX_PLOTS]
         run.cellar_unlocked = bool(d.get("cellar_unlocked", False))
         relics = d.get("relics", [])
-        run.relics = ([r for r in relics if isinstance(r, str) and r in data.RELICS][:run.relic_slots()]
-                      if isinstance(relics, list) else [])
+        run.relics = (list(dict.fromkeys(
+            r for r in relics if isinstance(r, str) and r in data.RELICS
+        ))[:run.relic_slots()] if isinstance(relics, list) else [])
         raw_mastery = d.get("mastery", {})
         run.mastery = (
             {k: max(0, _safe_int(v)) for k, v in raw_mastery.items()
@@ -2212,7 +2220,7 @@ class Run:
         )
         offers = d.get("shop_offers", [])
         run.shop_offers = (
-            [r if isinstance(r, str) and r in data.RELICS else None for r in offers]
+            [r if isinstance(r, str) and r in data.RELICS else None for r in offers][:run.relic_offer_slots()]
             if isinstance(offers, list) else []
         )
         run.free_offer = d.get("free_offer")
@@ -2220,9 +2228,9 @@ class Run:
                 or not (0 <= run.free_offer < len(run.shop_offers)) \
                 or run.shop_offers[run.free_offer] is None:
             run.free_offer = None
-        default_waivers = 1 if run.perk("insurance") else 0
-        run.bill_waivers = max(0, _safe_int(d.get("bill_waivers", default_waivers), default_waivers))
         run.insurance_used = bool(d.get("insurance_used", False))
+        default_waivers = 1 if run.perk("insurance") and not run.insurance_used else 0
+        run.bill_waivers = max(0, _safe_int(d.get("bill_waivers", default_waivers), default_waivers))
         run.stock_species = d.get("stock_species")
         if not isinstance(run.stock_species, str) or run.stock_species not in data.PLANTS:
             run.stock_species = None
@@ -2237,7 +2245,9 @@ class Run:
         run.snail_bitten = bool(d.get("snail_bitten", False))
         # Story beats already played this run, so a reload does not repeat Moss.
         beats = d.get("story_beats", [])
-        run.story_beats = [str(b) for b in beats if isinstance(b, str)] if isinstance(beats, list) else []
+        run.story_beats = list(dict.fromkeys(
+            str(b) for b in beats if isinstance(b, str)
+        )) if isinstance(beats, list) else []
         run.rerolls = max(0, _safe_int(d.get("rerolls", 0)))
         run.quotas_paid = max(0, _safe_int(d.get("quotas_paid", 0)))
         run.total_earned = max(0, _safe_int(d.get("total_earned", 0)))

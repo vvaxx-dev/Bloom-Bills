@@ -12,7 +12,8 @@ if __package__ in (None, ""):
     from main import bootstrap_package
     __package__ = bootstrap_package()
 
-from . import gfx
+from . import data, gfx
+from .gfx import Button
 from .overlays import ConfirmModal, PauseModal, SettingsModal
 from .save import SaveManager
 from .scene import TOPBAR_PAUSE_RECT, draw_topbar_tooltip
@@ -22,7 +23,7 @@ from .settings import (
 )
 from .state import Run
 from .tutorial import (PREMISE_KEY, DialogueOverlay, TUTORIAL_STAGES, beat_for,
-                     mark_beat_seen, tutorial_steps)
+                     guide_steps, mark_beat_seen, tutorial_steps)
 
 RUN_SCENE_NAMES = ("packs", "round", "summary", "shop", "victory")
 
@@ -37,17 +38,21 @@ class App:
         self.profile = self.saves.load_profile()
         self.settings_cfg = self.profile.setdefault("settings", {})
         scale = int(self.settings_cfg.get("scale", START_SCALE))
-        self.fullscreen = False
-        self.borderless = BORDERLESS
+        self.fullscreen = bool(self.settings_cfg.get("fullscreen", False))
+        self.borderless = bool(self.settings_cfg.get("borderless", BORDERLESS))
         self.windowed_size = (CANVAS_W * scale, CANVAS_H * scale)
         pygame.display.set_mode(self._window_size(), self._window_flags())
         pygame.mouse.set_visible(False)
         self.canvas = pygame.Surface((CANVAS_W, CANVAS_H))
+        self._scaled_surface = None
         self.clock = pygame.time.Clock()
 
         self.run = None
         self.scene = None
         self.scene_name = ""
+        self._index_return_scene = None
+        self._index_return_name = ""
+        self._index_return_pause = False
         self.pause_modal = None
         self.settings_modal = None
         self.confirm_modal = None
@@ -91,9 +96,7 @@ class App:
 
     def discover_crossbreed(self, cid):
         """Persist a crossbreed discovery into profile.json immediately."""
-        from . import data as _data
-
-        if cid not in _data.CROSSBREEDS:
+        if cid not in data.CROSSBREEDS:
             return
         found = list(self.profile.get("discovered_crossbreeds", []))
         if cid not in found:
@@ -215,10 +218,11 @@ class App:
 
     def open_guide(self):
         """Replayable overview dialogue, usable from the title screen without a run."""
-        from .tutorial import guide_steps
         self.dialogue_modal = DialogueOverlay(self, guide_steps())
 
     def _window_flags(self):
+        if self.fullscreen:
+            return pygame.FULLSCREEN
         return pygame.NOFRAME if self.borderless else pygame.RESIZABLE
 
     def _desktop_size(self):
@@ -232,7 +236,9 @@ class App:
         return (width, height)
 
     def _window_size(self):
-        if not self.borderless or self.fullscreen:
+        if self.fullscreen:
+            return self._desktop_size() or (1920, 1080)
+        if not self.borderless:
             return self.windowed_size
         return self._desktop_size() or self.windowed_size
 
@@ -242,22 +248,19 @@ class App:
         pygame.mouse.set_visible(False)
 
     def toggle_fullscreen(self):
-        if self.fullscreen:
-            self.fullscreen = False
-            self.rebuild_window()
-        else:
-            fs_size = self._desktop_size() or (1920, 1080)
-            pygame.display.set_mode(fs_size, pygame.FULLSCREEN)
-            pygame.display.set_caption(TITLE)
-            pygame.mouse.set_visible(False)
-            self.fullscreen = True
+        self.fullscreen = not self.fullscreen
+        self.settings_cfg["fullscreen"] = self.fullscreen
+        self.rebuild_window()
+        self.save_settings()
         mode = "FULLSCREEN" if self.fullscreen else ("BORDERLESS" if self.borderless else "WINDOWED")
         self.toast(mode)
 
     def toggle_borderless(self):
         self.borderless = not self.borderless
+        self.settings_cfg["borderless"] = self.borderless
         if not self.fullscreen:
             self.rebuild_window()
+        self.save_settings()
         self.toast("BORDERLESS" if self.borderless else "WINDOWED")
 
     def new_run(self):
@@ -284,14 +287,12 @@ class App:
         # profile.json is hand-editable, so clamp each target to the perk's max
         # and skip unknown keys: an unclamped level would otherwise make the
         # loop below run essentially forever (and grant absurd bonuses).
-        from . import data as _data
-
         changed = False
         for key, target_lv in self.profile.get("perks", {}).items():
-            if key not in _data.PERKS or isinstance(target_lv, bool):
+            if key not in data.PERKS or isinstance(target_lv, bool):
                 continue
             try:
-                target = max(0, min(_data.PERKS[key]["max"], int(target_lv)))
+                target = max(0, min(data.PERKS[key]["max"], int(target_lv)))
             except (TypeError, ValueError, OverflowError):
                 continue
             while self.run.perk(key) < target:
@@ -323,7 +324,7 @@ class App:
         the player exactly that. Mid-round purchases such as the cellar stay
         in memory and are saved with the round-end summary.
         """
-        if self.run and not self.run.dead and self.run.phase != "round":
+        if self.run and not self.run.dead and not self.run.retired and self.run.phase != "round":
             self.saves.save_run(self.run.to_dict())
 
     def after_round(self):
@@ -357,12 +358,10 @@ class App:
             for sid, count in run.mastery.items():
                 harvested[sid] = harvested.get(sid, 0) + int(count)
             profile["harvested"] = harvested
-            from . import data as _data
-
             discovered = set(profile.get("discovered_crossbreeds", []))
             discovered.update(getattr(run, "discovered_crossbreeds", set()))
             # Anything already harvested (e.g. from an older save) is no mystery.
-            discovered.update(sid for sid, n in harvested.items() if n and sid in _data.CROSSBREEDS)
+            discovered.update(sid for sid, n in harvested.items() if n and sid in data.CROSSBREEDS)
             profile["discovered_crossbreeds"] = sorted(discovered)
             self.saves.save_profile(profile)
             self.profile.clear()
@@ -373,6 +372,7 @@ class App:
         self.last_result = {
             "round": run.round, "quotas_paid": run.quotas_paid, "total_earned": run.total_earned,
             "heirlooms": gain, "spent": run.heirlooms_spent, "won": run.won,
+            "retired": bool(run.retired), "endless": bool(run.endless),
             "bill": s.get("bill", 0), "money": s.get("money", run.money), "new_best": new_best,
             "cause": "snail" if getattr(run, "snail_bitten", False) else "",
         }
@@ -391,8 +391,12 @@ class App:
     def present(self):
         window = pygame.display.get_surface()
         scale, ox, oy = self._layout()
+        sw, sh = CANVAS_W * scale, CANVAS_H * scale
+        if self._scaled_surface is None or self._scaled_surface.get_size() != (sw, sh):
+            self._scaled_surface = pygame.Surface((sw, sh), 0, self.canvas)
+        pygame.transform.scale(self.canvas, (sw, sh), self._scaled_surface)
         window.fill(BLACK)
-        window.blit(pygame.transform.scale(self.canvas, (CANVAS_W * scale, CANVAS_H * scale)), (ox, oy))
+        window.blit(self._scaled_surface, (ox, oy))
         pygame.display.flip()
 
     def draw_toasts(self):
@@ -433,6 +437,8 @@ class App:
                 self.toast("DEBUG: SPEED x%d" % self.scene.fast)
             elif key == pygame.K_F3:
                 self.run.money += 10000
+                if hasattr(self.scene, "refresh"):
+                    self.scene.refresh()
                 self.toast("DEBUG: +$10000")
         self.scene.on_key(key)
 
@@ -478,10 +484,9 @@ class App:
         detail = gfx.wrap(str(self.save_error), CANVAS_W - 24)
         for i, line in enumerate(detail[:4]):
             gfx.draw_text(self.canvas, line, 12, 82 + i * 8, TEXT)
-        from .gfx import Button
-        Button(35, 140, 115, 20, "RETRY", self.retry_saves).draw(self.canvas, (-1, -1))
-        Button(170, 140, 115, 20, "QUIT UNSAVED", self.quit).draw(self.canvas, (-1, -1))
         self.mouse = self.to_canvas(pygame.mouse.get_pos())
+        Button(35, 140, 115, 20, "RETRY", self.retry_saves).draw(self.canvas, self.mouse)
+        Button(170, 140, 115, 20, "QUIT UNSAVED", self.quit).draw(self.canvas, self.mouse)
         gfx.draw_cursor(self.canvas, self.mouse)
         self.present()
 
@@ -506,6 +511,8 @@ class App:
                         self.scene.refresh()
             elif self.scene_name == "title":
                 self.goto("title")
+            elif self.scene_name == "shelf" and hasattr(self.scene, "refresh"):
+                self.scene.refresh()
         except OSError as exc:
             self.save_error = exc
             print("Bloom & Bills save error:", exc, file=sys.stderr)
