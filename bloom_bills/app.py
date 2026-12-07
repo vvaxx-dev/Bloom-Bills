@@ -281,9 +281,20 @@ class App:
             self.toast("RUN ALREADY COMPLETED AND CREDITED")
             return
         # Apply any permanent perks bought on the Heirloom Shelf while the run was parked.
+        # profile.json is hand-editable, so clamp each target to the perk's max
+        # and skip unknown keys: an unclamped level would otherwise make the
+        # loop below run essentially forever (and grant absurd bonuses).
+        from . import data as _data
+
         changed = False
         for key, target_lv in self.profile.get("perks", {}).items():
-            while self.run.perk(key) < int(target_lv):
+            if key not in _data.PERKS or isinstance(target_lv, bool):
+                continue
+            try:
+                target = max(0, min(_data.PERKS[key]["max"], int(target_lv)))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            while self.run.perk(key) < target:
                 self.run.perks[key] = self.run.perk(key) + 1
                 self.run._apply_perk(key)
                 changed = True
@@ -518,6 +529,23 @@ class App:
             elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                 self.mouse = self.to_canvas(ev.pos)
                 self.handle_click(self.mouse)
+            elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3:
+                # Right-click cancels shovel / choose mode, like Esc and X do.
+                if not self.active_modal():
+                    if getattr(self.scene, "choose_mode", False):
+                        self.scene.choose_mode = False
+                    elif getattr(self.scene, "shovel_mode", False):
+                        self.scene.shovel_mode = False
+                        if hasattr(self.scene, "pick_default"):
+                            self.scene.pick_default()
+            elif ev.type == pygame.WINDOWFOCUSLOST:
+                # Alt-tabbing away mid-round used to leave the clock running.
+                # Pause instead, but only when a round is actually live and no
+                # modal is already up, so mode switches from a modal (which
+                # also fire focus events) never stack a second pause.
+                if (self.run and self.scene_name == "round" and self.run.started
+                        and not self.active_modal()):
+                    self.open_pause()
             elif ev.type == pygame.MOUSEWHEEL:
                 modal = self.active_modal()
                 if not modal:

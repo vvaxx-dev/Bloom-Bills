@@ -573,7 +573,9 @@ class RoundScene(Scene):
 
         gfx.panel(surf, 244, 36, 72, 110, "RELICS")
         relic_hover = None
-        for i, rid in enumerate(run.relics):
+        # Draw in the same rarity order the click target uses (relic_display),
+        # so the row under the cursor is the row that gets clicked.
+        for i, rid in enumerate(self.relic_display()):
             ry = 48 + i * 9
             plus = " +" if run.relic_level(rid) > 0 else ""
             active_tag = " *" if (rid == "compost" and compost_now) or (rid == "chosen_bloom" and run.chosen_plant is None) else ""
@@ -860,7 +862,7 @@ class RoundScene(Scene):
         if "nocturnal" in sp["tags"]:
             lines.append(("NOCTURNAL", WATER))
         if sp.get("upkeep"):
-            lines.append(("CURSED: -$%d UPKEEP AT ROUND END" % sp["upkeep"], BAD))
+            lines.append(("CURSED: -$%d X ROUND UPKEEP AT ROUND END" % sp["upkeep"], BAD))
         if "aura" in sp:
             lines.append(("CURSED: OTHER PLANTS -50%", BAD))
         if cellar:
@@ -876,7 +878,8 @@ class RoundScene(Scene):
             board = run.cellar_plots if cellar else run.plots
             grown = run.creep_grown.get(cellar, 0)
             cap = run.creep_cap(board, i)
-            room = [n for n in run.neighbours(i, cellar) if board[n].species is None]
+            room = [n for n in run.neighbours(i, cellar)
+                    if board[n].species is None and not board[n].weed and not board[n].starlit]
             lines.append(("HARVESTS CAN SPREAD IT", GOOD))
             if grown >= cap:
                 lines.append(("PATCH HAS SPREAD ITS LIMIT (%d)" % cap, DIM))
@@ -922,7 +925,7 @@ class RoundScene(Scene):
                 ("WEEDS", WEED),
                 ("NOBODY CAN PLANT HERE", BAD),
                 ("DIG IT OUT WITH THE SHOVEL (X)", TEXT),
-                ("COSTS $%d IF LEFT TO THE BUZZER" % WEED_FEE, DIM),
+                ("COSTS $%d X ROUND IF LEFT TO THE BUZZER" % WEED_FEE, DIM),
                 ("A METEOR WOULD BURN IT, TOO", DIM),
             ]
         if plot.starlit:

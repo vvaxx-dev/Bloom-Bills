@@ -246,6 +246,11 @@ class Run:
         # price (which made relic resale arbitrage against the price ladder).
         self._relic_paid = {}
         self._effects_cache = (None, ())
+        # twist_id is a pure function of (seed, round) but rebuilds a
+        # random.Random on every call, and it is consulted many times per
+        # frame through twist(). Memoized per instance; keyed by seed so a
+        # changed seed can never serve a stale forecast.
+        self._twist_cache = {}
         self.heirlooms_spent = 0
         self.bill_waivers = 1 if self.perks.get("insurance", 0) else 0
         self.insurance_used = False
@@ -519,6 +524,15 @@ class Run:
     def twist_id(self, rnd=None):
         """Deterministically derive a round's weather twist from `(seed, round)` so forecasts never drift."""
         rnd = self.round if rnd is None else rnd
+        cache_key = (self.seed, rnd)
+        cached = self._twist_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        result = self._derive_twist_id(rnd)
+        self._twist_cache[cache_key] = result
+        return result
+
+    def _derive_twist_id(self, rnd):
         # The first round is onboarding: keep it deterministic and fair. This
         # also prevents a seeded Eclipse from making the very first harvest
         # unexpectedly miss its normal five-second timing.
@@ -1692,9 +1706,15 @@ class Run:
         return p.species is not None and bool(data.PLANTS[p.species].get("spread"))
 
     def _can_creep(self, plot_list, i, cellar):
-        """A mycelium can take a plot only if it has an empty orthogonal neighbour."""
+        """A mycelium can take a plot only if it has an empty orthogonal neighbour.
+
+        Weedy or stardust soil is not a valid target: weeds block planting
+        until dug out, and stardust is a meteor's gift for the next seed, so
+        creep leaves both standing rather than silently clearing them.
+        """
         return self._is_creeping(plot_list, i) and any(
-            plot_list[n].species is None for n in self.neighbours(i, cellar)
+            plot_list[n].species is None and not plot_list[n].weed and not plot_list[n].starlit
+            for n in self.neighbours(i, cellar)
         )
 
     def _spread_cap(self, plot_list, i):
@@ -1721,7 +1741,8 @@ class Run:
             return False
         if chance < 1.0 and self.rng.random() >= chance:
             return False
-        empties = [n for n in self.neighbours(i, cellar) if plot_list[n].species is None]
+        empties = [n for n in self.neighbours(i, cellar)
+                   if plot_list[n].species is None and not plot_list[n].weed and not plot_list[n].starlit]
         if not empties:
             return False
         target = self.rng.choice(empties)
@@ -1773,7 +1794,8 @@ class Run:
         def key(j):
             r, c = divmod(j, COLS)
             dist = 0 if anchor is None else abs(r - anchor[0]) + abs(c - anchor[1])
-            room = sum(1 for n in self.neighbours(j, cellar) if plot_list[n].species is None)
+            room = sum(1 for n in self.neighbours(j, cellar)
+                       if plot_list[n].species is None and not plot_list[n].weed and not plot_list[n].starlit)
             return (room, -dist, j)
         return max(ready, key=key)
 

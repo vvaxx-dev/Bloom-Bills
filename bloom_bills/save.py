@@ -13,7 +13,7 @@ SETTINGS_DEFAULT = {"confirmations": True, "floaters": True, "auto_harvest": Fal
 PROFILE_DEFAULT = {
     "v": 1, "heirlooms": 0, "perks": {}, "best_round": 0, "runs": 0, "wins": 0,
     "settings": SETTINGS_DEFAULT.copy(), "harvested": {}, "tutorial_done": [],
-    "discovered_crossbreeds": [], "completed_runs": [],
+    "discovered_crossbreeds": [], "completed_runs": [], "story_seen": [],
 }
 
 

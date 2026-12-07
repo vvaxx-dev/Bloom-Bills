@@ -269,6 +269,23 @@ class EconomyEdgeTests(unittest.TestCase):
         self.assertEqual(summary['net'], -2)
         self.assertEqual(run.money, 0)
 
+    def test_net_equals_the_cash_change_when_charges_overshoot_the_wallet(self):
+        # Both penalties assessed at round 2 exceed the wallet: upkeep is paid
+        # first, lawn rent gets the remainder, and `net` must equal the actual
+        # cash movement (harvest was already banked during the round).
+        run = Run(seed=1)
+        run.round = 2
+        run.money = 5
+        run.plots[0] = Plot(weed=True)                 # assessed 6 * 2 = 12
+        run.plots[1] = Plot("devil_ivy", progress=0)   # assessed upkeep 60 * 2, sells $0
+        before = run.money
+        summary = run.end_round()
+        self.assertGreater(summary["upkeep_assessed"] + summary["weed_fee_assessed"], before)
+        self.assertEqual(summary["upkeep"], 5)          # the wallet paid upkeep first
+        self.assertEqual(summary["weed_fee"], 0)        # and had nothing left for the lawn
+        self.assertEqual(run.money, 0)
+        self.assertEqual(summary["net"], run.money - before)
+
     def test_submillisecond_clock_is_not_zero(self):
         self.assertEqual(clock(0.00001), '0:01')
         self.assertEqual(clock(0), '0:00')

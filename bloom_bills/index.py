@@ -542,7 +542,7 @@ class IndexScene(Scene):
             gfx.draw_text(surf, "GROWS TOP OR IN CELLAR", 168, y, WATER)
             y += 8
         if sp.get("upkeep"):
-            gfx.draw_text(surf, "CURSED UPKEEP: -$%s/RND" % fmt(sp["upkeep"]), 168, y, BAD)
+            gfx.draw_text(surf, "CURSED UPKEEP: -$%s X ROUND" % fmt(sp["upkeep"]), 168, y, BAD)
             y += 8
         if sp.get("aura") == "jealous":
             gfx.draw_text(surf, "JEALOUS: OTHERS -50% VAL", 168, y, BAD)

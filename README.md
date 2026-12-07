@@ -7,7 +7,7 @@ A compact gardening economy game: grow crops against a clock, pay eight escalati
 | System | Current value |
 | --- | --- |
 | Canvas | 320×180 internal resolution, integer-scaled 6× by default; 2×–8× in Settings, borderless by default |
-| Runtime | About 17,000 lines of Python in the `bloom_bills` package across 30 files (including five test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5`, which needs Python 3.10+ |
+| Runtime | About 17,500 lines of Python in the `bloom_bills` package across 32 files (including six test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5`, which needs Python 3.10+ |
 | Round clock | 45 seconds for rounds 1–3; the base drops 2 seconds per round from round 4 to a 30-second floor, then weather/relics can add or remove time, with a 10-second minimum |
 | Starting position | $15, 4 surface plots, and 2 free packs of 3 seeds each |
 | Bills | Rounds 3, 6, 9 … 24; `300 × 5^(bill-1)`, so the eighth is **$23,437,500** |
@@ -275,7 +275,7 @@ The code is split by responsibility, with `pygame-ce` as the only runtime depend
 
 - `app.py` owns the 60 FPS loop, event dispatch, 320×180 canvas, window scaling, toasts, modals, and scene switching.
 - `state.py` is the headless simulation: plots, growth, harvesting, weather, relics, bills, serialization. It imports no pygame, only `math`, `random`, and the local `data`/`settings` modules.
-- `bloom_bills/data.py` is the canonical game content: plants, mutants, packs, relics, heirlooms, twists, seasons, and pairing tables. The repository-root `data.py` is a legacy standalone copy retained for compatibility; game changes belong in the package module.
+- `bloom_bills/data.py` is the canonical game content: plants, mutants, packs, relics, heirlooms, twists, seasons, and pairing tables.
 - `settings.py` holds the tuning constants and display geometry.
 - `round.py` is the growing screen and calls `Run.update()` each frame; `scene.py` defines the shared `Scene` base class and topbar, and `scenes.py` registers all nine scenes.
 - `packs.py`, `shop.py`, `summary.py`, `gameover.py`, `victory.py`, `title.py`, `index.py`, and `overlays.py` cover the other screens and modals.

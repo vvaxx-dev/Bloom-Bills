@@ -444,7 +444,7 @@ SEASON_BEATS = [
     ]},
     {"id": "season-winter", "season": "Winter", "steps": [
         DialogueStep("WINTER. SHORT DAYS, COLD GROUND. SHE SAID: SELL THE SEEDS YOU WON'T PLANT, BECAUSE COAL ISN'T FREE."),
-        DialogueStep("AND IF THE FROST COMES WITH IT, THE DESERT CROPS GO IN THE CELLAR OR THEY DIE IN THE BED. HER CHOICE, YOUR MONEY."),
+        DialogueStep("AND IF THE FROST COMES WITH IT, THE DESERT CROPS SIT THIS ROUND OUT - THE CELLAR ONLY TAKES NIGHT CROPS. HER CHOICE, YOUR MONEY."),
     ]},
 ]
 
@@ -492,7 +492,7 @@ HAZARD_BEATS = [
     {
         "id": "haz-crow_swarm", "twist": "crow_swarm",
         "steps": [
-            DialogueStep("THE FLOCK. SIX SECONDS A BITE, AND THEY EAT WHAT'S RIPEST. A SCARECROW OR AN OWL EARNS ITSELF TODAY, BELIEVE ME."),
+            DialogueStep("THE FLOCK. SIX SECONDS A BITE, AND THEY PICK AT RANDOM - MUTANTS A LITTLE LESS OFTEN. A SCARECROW OR AN OWL EARNS ITSELF TODAY, BELIEVE ME."),
         ],
     },
     {
@@ -528,7 +528,7 @@ HAZARD_BEATS = [
     {
         "id": "haz-frost", "twist": "frost",
         "steps": [
-            DialogueStep("FROST. THE DESERT CROPS WILL DIE IN THE OPEN BED TODAY, SO THEY GO IN THE CELLAR OR THEY WAIT. NOTHING ELSE."),
+            DialogueStep("FROST. THE DESERT CROPS WON'T GO IN THE OPEN BED TODAY, AND THE CELLAR WON'T TAKE THEM EITHER. THEY WAIT. NOTHING ELSE."),
         ],
     },
     {

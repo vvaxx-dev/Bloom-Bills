@@ -13,6 +13,9 @@ license = {text = "MIT"}
 keywords = ["pygame", "game", "roguelike", "gardening"]
 dependencies = ["pygame-ce>=2.5"]
 
+[project.optional-dependencies]
+dev = ["pytest"]
+
 [project.scripts]
 bloom-bills = "bloom_bills.main:main"
 

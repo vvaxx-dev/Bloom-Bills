@@ -530,7 +530,7 @@ class PacksScene(Scene):
             if "nocturnal" in sp["tags"]:
                 lines.append(("NOCTURNAL: CELLAR OR ECLIPSE", WATER))
             if sp.get("upkeep"):
-                lines.append(("CURSED: -$%s UPKEEP" % fmt(sp["upkeep"]), BAD))
+                lines.append(("CURSED: -$%s X ROUND UPKEEP" % fmt(sp["upkeep"]), BAD))
             if sp.get("aura") == "jealous":
                 lines.append(("JEALOUS: OTHERS -50%", BAD))
             if sp.get("pays", True) is False:

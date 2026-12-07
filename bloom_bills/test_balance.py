@@ -203,6 +203,19 @@ class MechanicTests(unittest.TestCase):
         self.assertEqual(daisy, data.PLANTS["daisy"]["yield"])
         self.assertEqual(shroom, data.PLANTS["brown_mushroom"]["yield"] * 2)
 
+    def test_spore_lantern_level_one_copy_admits_it_boosts_every_plant(self):
+        level1 = data.RELICS["spore_lantern"]["levels"][0]
+        self.assertIn("growth", level1["effects"])
+        self.assertIn("All plants", level1["desc"])
+        # ... and the effect really is global: any crop speeds up, not just mushrooms
+        boosted = Run(seed=1)
+        boosted.relics = ["spore_lantern"]
+        boosted.counters["mushroom"] = 100        # level 1
+        boosted.twist_id = lambda _rnd=None: "none"
+        plain = Run(seed=1)
+        plain.twist_id = lambda _rnd=None: "none"
+        self.assertGreater(boosted.growth_speed(), plain.growth_speed())
+
     def test_cursed_upkeep_drains_money(self):
         run = Run(seed=1)
         run.begin_round()
@@ -643,6 +656,19 @@ class TwistTests(unittest.TestCase):
         for sid in desert:
             self.assertFalse(run.can_plant(sid))
         self.assertTrue(run.can_plant("daisy"))
+
+    def test_twist_id_cache_matches_a_fresh_derivation(self):
+        run = Run(seed=7)
+        twin = Run(seed=7)
+        for rnd in (1, 2, 6, 12, 13, 24, 25, 40):
+            self.assertEqual(run.twist_id(rnd), run._derive_twist_id(rnd))
+            self.assertEqual(run.twist_id(rnd), twin.twist_id(rnd))
+        # the memo is actually populated, and keyed so a new seed never reads stale
+        self.assertTrue(run._twist_cache)
+        self.assertTrue(all(key[0] == 7 for key in run._twist_cache))
+        other = Run(seed=99)
+        for rnd in (1, 2, 6, 12, 13, 24, 25, 40):
+            self.assertEqual(other.twist_id(rnd), other._derive_twist_id(rnd))
 
     def test_rain_waters_without_being_asked(self):
         run = self.pinned("rain")
@@ -2313,6 +2339,29 @@ class MyceliumTests(unittest.TestCase):
         self.assertTrue(run.plant(0, "mycelium", cellar=False))
         self.assertTrue(run.plant(0, "mycelium", cellar=True))
 
+    def test_creep_never_overwrites_weedy_or_stardust_targets(self):
+        run = Run(seed=3)
+        run.twist_id = lambda _rnd=None: "none"
+        # mycelium at 0; its only empty neighbours are weedy (1) and stardust (4)
+        run.plots = [Plot("mycelium"), Plot(weed=True), Plot("daisy"), Plot("daisy"),
+                     Plot(starlit=True)] + [Plot("daisy")] * 7
+        self.assertFalse(run._can_creep(run.plots, 0, False))
+        self.assertFalse(run._creep_from(run.plots, 0, False, chance=1.0))
+        self.assertTrue(run.plots[1].weed)
+        self.assertTrue(run.plots[4].starlit)
+        self.assertEqual(sum(1 for p in run.plots if p.species == "mycelium"), 1)
+
+    def test_creep_still_takes_a_plain_empty_neighbour(self):
+        run = Run(seed=3)
+        run.twist_id = lambda _rnd=None: "none"
+        # same board, but plot 4 is plain empty: creep lands there and spares the weed
+        run.plots = [Plot("mycelium"), Plot(weed=True), Plot("daisy"), Plot("daisy"),
+                     Plot()] + [Plot("daisy")] * 7
+        self.assertTrue(run._can_creep(run.plots, 0, False))
+        self.assertTrue(run._creep_from(run.plots, 0, False, chance=1.0))
+        self.assertEqual(run.plots[4].species, "mycelium")
+        self.assertTrue(run.plots[1].weed)
+
 
 class FlytrapTests(unittest.TestCase):
     def run_with(self, *species):
@@ -2508,8 +2557,8 @@ class RelicEvolutionFixTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertIn("2.25", events[0]["desc"])
 
-        class SpritePreviewTests(unittest.TestCase):
-            """preview_sprites.py is only worth having if it shows what the game shows."""
+class SpritePreviewTests(unittest.TestCase):
+    """preview_sprites.py is only worth having if it shows what the game shows."""
 
     def test_preview_draws_every_sprite_and_recolour_exactly_as_the_game_does(self):
         import pygame
@@ -2730,10 +2779,6 @@ class SpritePreviewLayoutTests(unittest.TestCase):
         # Asking for the portrait by itself is still a normal, drawable sheet.
         alone = preview_sprites.compose(art, ["moss"], 3, 1280)
         self.assertGreater(alone.get_height(), 0)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def hazard_round(twist_id, seed=3, species="daisy", plots=1, cellar=False, relics=()):
@@ -3279,9 +3324,57 @@ class RoundSceneHazardTests(unittest.TestCase):
         self.assertEqual(scene.run.seeds["daisy"], 1)
         self.assertIn("WEEDS HAVE THAT PLOT", self.app.toasts[0][0])
 
+    def test_weed_and_upkeep_tooltips_quote_the_scaled_charge(self):
+        from . import gfx
+        from .round import plot_rect
+        from .settings import CANVAS_H, CANVAS_W
 
-if __name__ == "__main__":
-    unittest.main()
+        scene = self.app.scene
+        surf = pygame.Surface((CANVAS_W, CANVAS_H))
+        # weedy bare soil: the rent now scales with the round
+        scene.run.plots[1].weed = True
+        x, y, w, h = plot_rect(1)
+        self.app.mouse = (x + w // 2, y + h // 2)
+        lines = []
+        with patch.object(gfx, "tooltip", side_effect=lambda s, ls, *a, **k: lines.extend(ls)):
+            scene.draw(surf)
+        self.assertTrue(any("COSTS $6 X ROUND IF LEFT TO THE BUZZER" in t for t, _c in lines),
+                        lines)
+        # a planted curse: upkeep scales too
+        scene.run.plots[0] = Plot("devil_ivy", progress=6.0)
+        x, y, w, h = plot_rect(0)
+        self.app.mouse = (x + w // 2, y + h // 2)
+        lines.clear()
+        with patch.object(gfx, "tooltip", side_effect=lambda s, ls, *a, **k: lines.extend(ls)):
+            scene.draw(surf)
+        self.assertTrue(any("CURSED: -$60 X ROUND UPKEEP AT ROUND END" in t for t, _c in lines),
+                        lines)
+
+    def test_chosen_bloom_click_lands_on_the_row_that_was_drawn(self):
+        from . import gfx
+        from .settings import CANVAS_H, CANVAS_W
+
+        scene = self.app.scene
+        # Purchase order deliberately differs from rarity order: the sidebar
+        # draws rarity-sorted, so the click must follow the drawing, not the list.
+        scene.run.relics = ["chosen_bloom", "scarecrow"]
+        self.assertEqual(scene.relic_display(), ["scarecrow", "chosen_bloom"])
+        self.app.mouse = (2, 2)               # keep hover tooltips out of the paint list
+        painted = []
+        real = gfx.draw_text
+
+        def spy(surf, text, x, y, *args, **kwargs):
+            painted.append((str(text), x, y))
+            return real(surf, text, x, y, *args, **kwargs)
+
+        with patch.object(gfx, "draw_text", side_effect=spy):
+            scene.draw(pygame.Surface((CANVAS_W, CANVAS_H)))
+        rows = [(x, y) for text, x, y in painted if "Chosen" in text and x == 248]
+        self.assertEqual(len(rows), 1, painted)
+        x, y = rows[0]
+        scene.on_click((x + 1, y + 1))
+        self.assertTrue(scene.choose_mode,
+                        "clicking the drawn Chosen Bloom row must open choose mode")
 
 
 class AppTestCase(unittest.TestCase):
@@ -3394,6 +3487,19 @@ class RunArcTests(AppTestCase):
         self.assertGreater(self.app.run.interest_rate(), 0)
         # The run's own heirloom payout is untouched by the sync.
         self.assertEqual(self.app.run.heirlooms_spent, 0)
+
+    def test_continue_run_clamps_hand_edited_perk_levels(self):
+        self.quiet_run(2)
+        self.app.save_run()
+        self.app.run = None
+        # Hand-edited profile: absurd level, unknown key, junk type.
+        self.app.profile["perks"] = {"cash": 10 ** 9, "bogus_perk": 5, "insurance": "junk"}
+        self.app.saves.save_profile(self.app.profile)
+        self.app.continue_run()                # must terminate promptly
+        self.assertIsNotNone(self.app.run)
+        self.assertEqual(self.app.run.perk("cash"), data.PERKS["cash"]["max"])
+        self.assertNotIn("bogus_perk", self.app.run.perks)
+        self.assertEqual(self.app.run.perk("insurance"), 0)
 
     def test_save_run_never_writes_a_live_round_snapshot(self):
         """run.json only ever holds packs/shop/summary states: reloading a
@@ -3532,6 +3638,28 @@ class SeasonAndHazardBeatTests(AppTestCase):
         beat = tutorial.beat_for(run, self.app.profile)
         self.assertEqual(beat[0], "arc-tenants")
 
+    def test_winter_and_frost_copy_stops_sending_desert_crops_to_the_cellar(self):
+        winter = next(b for b in tutorial.SEASON_BEATS if b["id"] == "season-winter")
+        steps = winter["steps"]
+        text = " ".join(s.text for s in (steps(Run(seed=4)) if callable(steps) else steps))
+        self.assertNotIn("GO IN THE CELLAR OR THEY DIE", text)
+        self.assertIn("THE CELLAR ONLY TAKES NIGHT CROPS", text)
+
+        frost = next(b for b in tutorial.HAZARD_BEATS if b["id"] == "haz-frost")
+        steps = frost["steps"]
+        text = " ".join(s.text for s in (steps(Run(seed=4)) if callable(steps) else steps))
+        self.assertNotIn("DIE IN THE OPEN BED", text)
+        self.assertIn("THE CELLAR WON'T TAKE THEM", text)
+        self.assertNotIn("send it down", data.TWISTS["frost"]["lore"])
+        self.assertIn("Nothing downstairs takes them", data.TWISTS["frost"]["lore"])
+
+    def test_crow_beat_stops_claiming_the_flock_eats_the_ripest(self):
+        crow = next(b for b in tutorial.HAZARD_BEATS if b["id"] == "haz-crow_swarm")
+        steps = crow["steps"]
+        text = " ".join(s.text for s in (steps(Run(seed=4)) if callable(steps) else steps))
+        self.assertNotIn("RIPEST", text)
+        self.assertIn("PICK AT RANDOM", text)
+
 
 class LorePassTests(AppTestCase):
     def test_every_twist_carries_a_story_hint(self):
@@ -3588,6 +3716,110 @@ class LorePassTests(AppTestCase):
         self.assertTrue(lines[-1].startswith("ROUND TIME"), "the numbers stay last")
         run.twist_id = lambda _rnd=None: "weeds"
         self.assertIn(data.twist_lore("weeds"), [text for text, _c in self.app.scene.forecast_lines()])
+
+
+class ScaledPenaltyCopyTests(AppTestCase):
+    """Weed rent and cursed upkeep scale with the round; every surface says so."""
+
+    def test_weeds_desc_and_lore_quote_the_round_scaled_fee(self):
+        weeds = data.TWISTS["weeds"]
+        self.assertIn("$6 x round", weeds["desc"])
+        self.assertIn("times the round", weeds["lore"])
+        self.assertNotIn("$6 at the buzzer", weeds["desc"])
+
+    def test_index_card_shows_the_scaled_cursed_upkeep(self):
+        from . import gfx
+        from .settings import CANVAS_H, CANVAS_W
+
+        self.quiet_run(2)
+        self.app.goto("index")
+        scene = self.app.scene
+        scene.selected = "devil_ivy"
+        painted = []
+        real = gfx.draw_text
+
+        def spy(surf, text, x, y, *args, **kwargs):
+            painted.append(str(text))
+            return real(surf, text, x, y, *args, **kwargs)
+
+        with patch.object(gfx, "draw_text", side_effect=spy):
+            scene.draw(pygame.Surface((CANVAS_W, CANVAS_H)))
+        self.assertTrue(any("CURSED UPKEEP: -$60 X ROUND" in t for t in painted), painted)
+
+    def test_pack_seed_tooltip_shows_the_scaled_upkeep(self):
+        from . import gfx
+        from .settings import CANVAS_H, CANVAS_W
+
+        run = self.quiet_run(2)
+        run.seeds["devil_ivy"] = 1
+        scene = self.app.scene                      # new_run lands on packs
+        scene.ensure_seed_visible("devil_ivy")
+        order = scene.visible_seed_order()
+        rect = scene.seed_rect(order.index("devil_ivy"))
+        self.app.mouse = (rect[0] + 2, rect[1] + 2)
+        lines = []
+        with patch.object(gfx, "tooltip", side_effect=lambda s, ls, *a, **k: lines.extend(ls)):
+            scene.draw(pygame.Surface((CANVAS_W, CANVAS_H)))
+        self.assertTrue(any("CURSED: -$60 X ROUND UPKEEP" in t for t, _c in lines), lines)
+
+
+class FocusAndCancelTests(AppTestCase):
+    """Alt-tabbing pauses a live round; right-click cancels a mode, like Esc."""
+
+    def test_focus_loss_pauses_a_live_round_only(self):
+        run = self.quiet_run(2)
+        self.app.goto("round")
+        run.start_timer()
+        pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+        self.app.tick(1 / 60)
+        self.assertIsNotNone(self.app.pause_modal, "alt-tab mid-round must pause the clock")
+
+        # A round that never started has no clock to protect.
+        self.app.pause_modal = None
+        run.started = False
+        pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+        self.app.tick(1 / 60)
+        self.assertIsNone(self.app.pause_modal)
+
+        # A modal already open must not stack a second pause on top of it.
+        run.start_timer()
+        self.app.open_pause()
+        first = self.app.pause_modal
+        pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+        self.app.tick(1 / 60)
+        self.assertIs(self.app.pause_modal, first)
+
+    def test_focus_loss_outside_a_round_does_nothing(self):
+        self.quiet_run(2)
+        self.app.goto("packs")
+        pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+        self.app.tick(1 / 60)
+        self.assertIsNone(self.app.pause_modal)
+
+    def test_right_click_cancels_shovel_and_choose_modes(self):
+        self.quiet_run(2)
+        self.app.goto("round")
+        scene = self.app.scene
+        scene.shovel_mode = True
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(100, 100)))
+        self.app.tick(1 / 60)
+        self.assertFalse(scene.shovel_mode, "right-click must cancel the shovel, like X")
+
+        scene.choose_mode = True
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(100, 100)))
+        self.app.tick(1 / 60)
+        self.assertFalse(scene.choose_mode, "right-click must cancel choose mode, like Esc")
+
+    def test_right_click_with_a_modal_open_leaves_modes_alone(self):
+        self.quiet_run(2)
+        self.app.goto("round")
+        scene = self.app.scene
+        scene.shovel_mode = True
+        self.app.open_pause()
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(100, 100)))
+        self.app.tick(1 / 60)
+        self.assertTrue(scene.shovel_mode, "input belongs to the open modal")
+        self.assertIsNotNone(self.app.pause_modal)
 
 
 class CopyTests(unittest.TestCase):
