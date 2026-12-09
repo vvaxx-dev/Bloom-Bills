@@ -5,6 +5,8 @@ from .formatting import fmt
 from .settings import ACCENT, BAD, CANVAS_W, DIM, GOOD, PANEL, PANEL_DARK, PANEL_LIGHT, TEXT
 
 TOPBAR_PAUSE_RECT = (296, 0, 24, 14)
+TOPBAR_SEASON_RECT = (0, 0, 96, 14)
+_last_season_rect = TOPBAR_SEASON_RECT
 TONE_COLORS = {"good": GOOD, "bad": BAD, "neutral": TEXT}
 
 
@@ -13,9 +15,33 @@ def _lift(color, amount):
     return tuple(min(255, c + amount) for c in color)
 
 
-def draw_topbar_tooltip(surf, mouse):
+def topbar_season_rect(run=None, label=None):
+    """Return the `(x, y, w, h)` hit-box covering the left round+season badge."""
+    if run is None:
+        return _last_season_rect
+    if label is None:
+        return _last_season_rect
+    season = run.season()
+    left = label or ("ROUND %d" % run.round)
+    left_w = gfx.text_width(left)
+    season_x = 5 + left_w + 3
+    art_w = (gfx.sprite(season["art"]).get_width() + 2) if season.get("art") else 0
+    season_w = gfx.text_width(season["short"])
+    return (0, 0, season_x + art_w + season_w + 4, 14)
+
+
+def draw_topbar_tooltip(surf, mouse, run=None):
     if gfx.inside(mouse, TOPBAR_PAUSE_RECT):
         gfx.tooltip(surf, [("PAUSE", ACCENT)], mouse, 72)
+    elif run is not None and gfx.inside(mouse, _last_season_rect):
+        season = run.season()
+        lines = [
+            ("SEASON %d: %s" % (run.season_number(), season["name"].upper()), season["color"]),
+            (season.get("desc", ""), TEXT),
+        ]
+        if season.get("rule"):
+            lines.append((season["rule"], GOOD))
+        gfx.tooltip(surf, lines, mouse, 114)
 
 
 class Scene:
@@ -93,6 +119,8 @@ def draw_topbar(surf, run, label=None, timer=None, mouse=None):
     money_w = gfx.draw_text(surf, money, money_x, top, ACCENT, align="right")
 
     left_end = season_x + art_w + season_w
+    global _last_season_rect
+    _last_season_rect = (0, 0, left_end + 4, 14)
     right_start = money_x - money_w
     center_x = CANVAS_W // 2
     room = 2 * min(center_x - left_end - 4, right_start - center_x - 4)

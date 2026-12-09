@@ -143,16 +143,100 @@ class Plot:
         )
 
 
+def parse_seed(raw):
+    """Turn a typed or saved seed into a deterministic positive int, or None if blank.
+
+    Pure ASCII digits map directly to `int` (clamped into `[1, (1 << 30) - 1]` if 0 or huge);
+    alphanumeric strings hash via SHA-256 into the same 30-bit integer space so
+    players can share memorable words (`MARIGOLD`) or numbers (`424242`) alike.
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        if 1 <= raw < (1 << 30):
+            return raw
+        return (abs(raw) % ((1 << 30) - 1)) + 1
+    text = str(raw).strip().upper()
+    if not text:
+        return None
+    if text.isascii() and text.isdigit():
+        val = int(text)
+        if 1 <= val < (1 << 30):
+            return val
+        return (val % ((1 << 30) - 1)) + 1
+    digest = hashlib.sha256(("bloom-seed:" + text).encode("utf-8")).digest()
+    return (int.from_bytes(digest[:4], "big") & ((1 << 30) - 1)) or 1
+
+
+def _is_valid_date_str(s):
+    if not (isinstance(s, str) and len(s) == 10 and s.isascii() and s[4] == "-" and s[7] == "-"):
+        return False
+    if not (s[:4] + s[5:7] + s[8:10]).isdigit():
+        return False
+    try:
+        from datetime import date
+        date(int(s[:4]), int(s[5:7]), int(s[8:10]))
+        return True
+    except ValueError:
+        return False
+
+
+def daily_date_str(today=None):
+    """UTC `YYYY-MM-DD` string used for today's shared Daily Garden."""
+    if _is_valid_date_str(today):
+        return today
+    from datetime import datetime, timezone
+    dt = today if hasattr(today, "strftime") else datetime.now(timezone.utc)
+    return dt.strftime("%Y-%m-%d")
+
+
+def daily_seed_for(date_str=None):
+    """Deterministic 30-bit seed derived from a `YYYY-MM-DD` date string."""
+    d = daily_date_str(date_str)
+    digest = hashlib.sha256(("bloom-daily:" + d).encode("utf-8")).digest()
+    return (int.from_bytes(digest[:4], "big") & ((1 << 30) - 1)) or 1
+
+
+def format_seed_badge(seed=None, seed_label=None, daily_date=None,
+                      compact=False, include_numeric=False, prefix="SEED: "):
+    """Format a run's seed or Daily Garden tag consistently across HUD and menus."""
+    if daily_date:
+        day_part = daily_date[5:] if compact and len(daily_date) >= 10 else daily_date
+        if include_numeric and seed is not None:
+            return "DAILY %s (#%s)" % (day_part, seed)
+        return "DAILY %s" % day_part
+    if seed is None and not seed_label:
+        return ""
+    label = str(seed_label) if seed_label else str(seed)
+    if include_numeric and seed is not None and label != str(seed):
+        return "%s%s (#%s)" % (prefix, label, seed)
+    return "%s%s" % (prefix, label)
 class Run:
     """Complete state and rules engine for a single Bloom & Bills run."""
 
-    def __init__(self, seed=None, perks=None):
+    def __init__(self, seed=None, perks=None, seed_label=None, daily_date=None):
         # Saved seeds must be numeric: the weather forecast derives from
         # `seed * <prime>` arithmetic, so a junky or missing value falls back
         # to a fresh random seed rather than crashing later in `twist_id`.
         self.run_id = uuid.uuid4().hex
-        parsed_seed = _safe_int(seed, None)
-        self.seed = parsed_seed if parsed_seed is not None else random.randrange(1, 1 << 30)
+        if daily_date:
+            self.daily_date = daily_date_str(daily_date)
+            parsed_seed = daily_seed_for(self.daily_date)
+            perks = {}
+        else:
+            self.daily_date = None
+            parsed_seed = _safe_int(seed, None)
+            if parsed_seed is None and isinstance(seed, str):
+                parsed_seed = parse_seed(seed)
+                if parsed_seed is not None and not seed_label:
+                    seed_label = seed.strip().upper()
+        self.seed = parsed_seed if (parsed_seed is not None and parsed_seed > 0) else random.randrange(1, 1 << 30)
+        if self.daily_date:
+            self.seed_label = "DAILY %s" % self.daily_date
+        elif isinstance(seed_label, str) and seed_label.strip():
+            self.seed_label = seed_label.strip().upper()[:16]
+        else:
+            self.seed_label = str(self.seed)
         self.rng = random.Random(self.seed)
         if not isinstance(perks, dict):
             perks = {}
@@ -259,6 +343,17 @@ class Run:
         """Record a played story beat so a reload does not repeat the dialogue."""
         if beat_id not in self.story_beats:
             self.story_beats.append(beat_id)
+
+    def seed_display(self, compact=False, include_numeric=False, prefix="SEED: "):
+        """Human-facing seed or Daily Garden badge for this run."""
+        return format_seed_badge(
+            seed=self.seed,
+            seed_label=getattr(self, "seed_label", str(self.seed)),
+            daily_date=getattr(self, "daily_date", None),
+            compact=compact,
+            include_numeric=include_numeric,
+            prefix=prefix,
+        )
 
     def perk(self, key):
         return self.perks.get(key, 0)
@@ -541,11 +636,25 @@ class Run:
             k = self.quota_number(rnd)
             if k == 1:
                 return "none"
-            return random.Random(self.seed * 7919 + k).choice(data.RANDOM_TWISTS)
+            season = data.season(rnd)
+            pool = [tid for tid in data.RANDOM_TWISTS
+                    if not (season.get("no_frost") and tid == "frost")]
+            weights = [
+                float(season.get("market_weight", 1.0)) if tid == "market" else 1.0
+                for tid in pool
+            ]
+            return random.Random(self.seed * 7919 + k).choices(pool, weights=weights)[0]
         roll_rng = random.Random(self.seed * 104729 + rnd)
         if roll_rng.random() < 0.6:
             return "none"
-        return roll_rng.choice(data.MINOR_TWISTS)
+        season = data.season(rnd)
+        pool = [tid for tid in data.MINOR_TWISTS
+                if not (season.get("no_frost") and tid == "frost")]
+        weights = [
+            float(season.get("market_weight", 1.0)) if tid == "market" else 1.0
+            for tid in pool
+        ]
+        return roll_rng.choices(pool, weights=weights)[0]
 
     def twist(self, rnd=None):
         if self.weather_cleared and (rnd is None or rnd == self.round):
@@ -561,16 +670,33 @@ class Run:
     def season_name(self, rnd=None):
         return self.season(rnd)["name"]
 
+    def season_factors(self, rnd=None):
+        """Mechanical modifiers in force for the season of `rnd` (or current round)."""
+        s = self.season(rnd)
+        return {
+            "growth_offset": float(s.get("growth_offset", 0.0)),
+            "yield_mult": float(s.get("yield_mult", 1.0)),
+            "water_mult": float(s.get("water_mult", 1.0)),
+            "dry_mult": float(s.get("dry_mult", 1.0)),
+            "mutation_bonus": float(s.get("mutation_bonus", 0.0)),
+            "crossbreed_mult": float(s.get("crossbreed_mult", 1.0)),
+            "market_weight": float(s.get("market_weight", 1.0)),
+            "no_frost": bool(s.get("no_frost", False)),
+        }
+
     def growth_speed(self):
         # The Collector scales relic growth bonuses, and the Emergency
-        # Generator pushes back against bad-weather slowdowns.
+        # Generator pushes back against bad-weather slowdowns. Seasonal
+        # growth applies as an additive offset on the environment factor
+        # and is clamped to [0.5, 2.5] to avoid runaway stacking swings.
         power = self.relic_power()
         base = 1.0 + self._sum("growth") * power
         weather = self.twist()["growth"]
         backup = self._sum("bad_weather_growth") * power
         if backup and self.twist().get("tone") == "bad":
             weather *= 1.0 + backup
-        return base * weather
+        env = max(0.5, min(2.5, weather + self.season_factors()["growth_offset"]))
+        return max(0.5, min(2.5, base * env))
 
     def cellar_growth_speed(self):
         """Cellar crops are weatherproof, but the Generator still powers them."""
@@ -646,7 +772,11 @@ class Run:
         return speed
 
     def water_time(self):
-        return WATER_TIME + self._sum("water_time")
+        return (WATER_TIME + self._sum("water_time")) * self.season_factors()["water_mult"]
+
+    def water_dry_rate(self):
+        """Rate at which surface `water_left` evaporates (weather * season)."""
+        return float(self.twist().get("dry", 1.0)) * self.season_factors()["dry_mult"]
 
     def round_time(self):
         late_reduction = max(0, self.round - 3) * LATE_ROUND_TIME_DROP
@@ -771,6 +901,7 @@ class Run:
             mult *= self.compost_mult()
         mult *= 1.0 + 0.10 * self.perk("yield")
         mult *= self.twist()["yield"]
+        mult *= self.season_factors()["yield_mult"]
         if self.is_chosen(i, cellar):
             mult *= 2.0
         # Plot-level hazards reshape the payout last, so Disease and Aphids cut
@@ -995,7 +1126,8 @@ class Run:
         p = self.plots[i]
         wt = self.water_time()
         p.water_left = wt
-        p.water_cd = wt if self._has("auto_water") else wt + WATER_REST
+        eff_water = wt / max(self.water_dry_rate(), 0.01)
+        p.water_cd = eff_water if self._has("auto_water") else wt + WATER_REST
         self.counters["water"] = self.counters.get("water", 0) + 1
         if p.aphids:
             # Aphids hate a soak. The same click that doubles growth also washes
@@ -1086,7 +1218,7 @@ class Run:
         """Advance growth and watering timers on one board and resolve completed harvests."""
         tw = self.twist()
         eclipse = tw.get("eclipse")
-        dry = tw.get("dry", 1.0)
+        dry = self.water_dry_rate()
         for i, p in enumerate(plot_list):
             if p.species is None:
                 continue
@@ -1594,13 +1726,15 @@ class Run:
         other_board = self.plots if cellar else self.cellar_plots
         if i < len(other_board):
             candidates.append(other_board[i].species)
+        cross_mult = self.season_factors()["crossbreed_mult"]
         for other in candidates:
             if not other:
                 continue
             cid = data.crossbreed_match(species, other, twist_id, twist, season_name)
             if cid is None:
                 continue
-            if self.rng.random() < float(data.PLANTS[cid].get("chance", 0.15)):
+            chance = min(1.0, float(data.PLANTS[cid].get("chance", 0.15)) * cross_mult)
+            if self.rng.random() < chance:
                 return cid
         return None
 
@@ -1828,6 +1962,10 @@ class Run:
             if not self._creep_from(plot_list, front, cellar, 1.0):
                 break
 
+    def mutation_chance(self):
+        """Effective mid-round mutation probability on ripe harvests."""
+        return min(1.0, max(0.0, MUTATION_CHANCE + self.season_factors()["mutation_bonus"]))
+
     def _maybe_mutate(self, i, cellar=False):
         """Roll for mid-round species mutation once a plot clears its harvest threshold."""
         plot_list = self.cellar_plots if cellar else self.plots
@@ -1835,22 +1973,45 @@ class Run:
         if plot.species not in data.PLANTS or plot.harvests < data.mutation_threshold(plot.species):
             return
         options = data.mutants_for(plot.species)
-        if not options or self.rng.random() >= MUTATION_CHANCE:
+        if not options or self.rng.random() >= self.mutation_chance():
             return
         mid = self.rng.choice(options)
         plot.species = mid
         plot.harvests = 0
         self._emit("mutate", plot=i, cellar=cellar, name=data.PLANTS[mid]["name"])
 
-    def end_round(self):
-        """Liquidate planted crops proportionally, deduct cursed upkeep, pay interest, and stage any bill."""
+    def projected_sale(self):
+        """Exact liquidation cash of all currently planted surface and cellar crops.
+
+        Includes Compost Heap (x2 when active) and Stock Market (x2 on the round's
+        picked species), plus per-plot hazard sale multipliers, matching `end_round`.
+        """
         in_compost = self.compost_active()
         sale_mult = self.compost_mult() if in_compost else 1.0
-
-        upkeep = 0
-        sale = 0
         stock_effect = self._sum("stock_market") if self.stock_species else 1.0
         stock_mult = 1.0 + max(0.0, stock_effect - 1.0) * self._relic_scale("stock_market")
+        sale = 0
+        for group in (self.plots, self.cellar_plots):
+            for p in group:
+                if p.species:
+                    sp = data.PLANTS[p.species]
+                    frac = min(1.0, p.progress / sp["grow"])
+                    pick_mult = stock_mult if p.species == self.stock_species else 1.0
+                    sale += int(sp["sell"] * frac * sale_mult * pick_mult * self.hazard_sale_mult(p))
+        return sale
+
+    def projected_sale_info(self):
+        """Return `(sale, compost_active, stock_species)` for HUD display and tooltips."""
+        return (
+            self.projected_sale(),
+            self.compost_active(),
+            self.stock_species if self._has("stock_market") and self.stock_species else None,
+        )
+
+    def end_round(self):
+        """Liquidate planted crops proportionally, deduct cursed upkeep, pay interest, and stage any bill."""
+        sale = self.projected_sale()
+        upkeep = 0
         # Weeds are charged as "lawn rent": every patch still standing when the
         # buzzer goes costs WEED_FEE, which is what makes an ignored corner of
         # the garden a real decision rather than free blocked soil. It is
@@ -1863,11 +2024,7 @@ class Run:
         for group in (self.plots, self.cellar_plots):
             for p in group:
                 if p.species:
-                    sp = data.PLANTS[p.species]
-                    upkeep += sp.get("upkeep", 0) * self.round
-                    frac = min(1.0, p.progress / sp["grow"])
-                    pick_mult = stock_mult if p.species == self.stock_species else 1.0
-                    sale += int(sp["sell"] * frac * sale_mult * pick_mult * self.hazard_sale_mult(p))
+                    upkeep += data.PLANTS[p.species].get("upkeep", 0) * self.round
                 p.clear()
 
         self.money += sale
@@ -2131,7 +2288,9 @@ class Run:
     def to_dict(self):
         version, internal, gauss = self.rng.getstate()
         return {
-            "v": 1, "run_id": self.run_id, "seed": self.seed, "rng": [version, list(internal), gauss],
+            "v": 1, "run_id": self.run_id, "seed": self.seed,
+            "seed_label": self.seed_label, "daily_date": self.daily_date,
+            "rng": [version, list(internal), gauss],
             "perks": self.perks, "round": self.round, "phase": self.phase,
             "money": self.money, "seeds": self.seeds, "packs": self.packs,
             "plots": [p.to_dict() for p in self.plots], "plots_bought": self.plots_bought,
@@ -2159,7 +2318,15 @@ class Run:
         so every field is coerced defensively: one bad value costs that field,
         not the run. (`load_profile` in save.py holds the same contract.)
         """
-        run = cls(seed=d.get("seed"), perks=d.get("perks"))
+        raw_daily = d.get("daily_date")
+        daily_date = raw_daily if _is_valid_date_str(raw_daily) else None
+        raw_label = d.get("seed_label")
+        seed_label = None
+        if isinstance(raw_label, str):
+            cleaned_label = "".join(c for c in raw_label.strip().upper() if c.isascii() and " " <= c <= "~")
+            if cleaned_label:
+                seed_label = cleaned_label[:16]
+        run = cls(seed=d.get("seed"), perks=d.get("perks"), seed_label=seed_label, daily_date=daily_date)
         saved_id = d.get("run_id")
         if isinstance(saved_id, str) and saved_id:
             run.run_id = saved_id

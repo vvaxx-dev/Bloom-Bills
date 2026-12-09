@@ -828,3 +828,601 @@ class PackSeedSellSceneTests(unittest.TestCase):
             inside = {tuple(surf1.get_at((px, py)))[:3]
                       for py in range(y + 2, y + h - 2) for px in range(x + 2, x + w - 2, 7)}
             self.assertGreater(len(inside), 1)
+
+
+class ProjectedSaleTests(unittest.TestCase):
+    def test_projected_sale_matches_end_round_across_plots_cellar_and_hazards(self):
+        run = Run(seed=19)
+        run.round = 4
+        run.begin_round()
+        run.cellar_unlocked = True
+        run.plots[0] = Plot("pumpkin", progress=data.PLANTS["pumpkin"]["grow"] * 0.5)
+        run.plots[1] = Plot("daisy", progress=data.PLANTS["daisy"]["grow"], sick=True)
+        run.plots[2] = Plot("tomato", progress=data.PLANTS["tomato"]["grow"] * 0.8, aphids=True)
+        run.plots[3] = Plot("sunflower", progress=data.PLANTS["sunflower"]["grow"] * 0.6, starlit=True)
+        run.cellar_plots[0] = Plot("brown_mushroom", progress=data.PLANTS["brown_mushroom"]["grow"])
+
+        expected = run.projected_sale()
+        self.assertGreater(expected, 0)
+        summary = run.end_round()
+        self.assertEqual(summary["sale"], expected)
+
+    def test_projected_sale_includes_compost_heap_and_stock_market(self):
+        run = Run(seed=5)
+        run.relics = ["compost", "stock_market"]
+        run.begin_round()
+        run.plots[0] = Plot("pumpkin", progress=data.PLANTS["pumpkin"]["grow"])
+        run.plots[1] = Plot("daisy", progress=data.PLANTS["daisy"]["grow"])
+        run.start_timer()
+        run.stock_species = "pumpkin"
+
+        # Outside final 10s: Stock Market applies, Compost Heap does not yet.
+        run.time_left = 25.0
+        sale_mid, compost_mid, stock_mid = run.projected_sale_info()
+        self.assertFalse(compost_mid)
+        self.assertEqual(stock_mid, "pumpkin")
+        self.assertEqual(sale_mid, data.PLANTS["pumpkin"]["sell"] * 2 + data.PLANTS["daisy"]["sell"])
+
+        # Inside final 10s: both Compost Heap (x2) and Stock Market (x2) stack and match end_round.
+        run.time_left = 8.0
+        sale_late, compost_late, stock_late = run.projected_sale_info()
+        self.assertTrue(compost_late)
+        self.assertEqual(stock_late, "pumpkin")
+        self.assertEqual(sale_late, sale_mid * 2)
+        summary = run.end_round()
+        self.assertEqual(summary["sale"], sale_late)
+
+    def test_end_early_popup_freezes_round_and_renders_sale_projection(self):
+        import os
+        import tempfile
+        import pygame
+        from . import gfx
+        from .app import App
+
+        old = os.environ.get("BLOOM_SAVE_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["BLOOM_SAVE_DIR"] = tmp
+            try:
+                pygame.init()
+                app = App()
+                app.new_run(seed=11)
+                app.dialogue_modal = None
+                app.run.relics = ["compost", "stock_market"]
+                app.goto("round")
+                app.dialogue_modal = None
+                app.run.plots[0] = Plot("pumpkin", progress=data.PLANTS["pumpkin"]["grow"])
+                app.run.start_timer()
+                app.run.stock_species = "pumpkin"
+                app.run.time_left = 5.0
+
+                # Even with confirmations turned off, END EARLY opens the frozen projection popup.
+                app.settings_cfg["confirmations"] = False
+                app.scene.toggle_clock()
+                self.assertIsNotNone(app.confirm_modal)
+                self.assertFalse(app.run.finished)
+
+                # While the popup is open, ticking does not advance the round or change the number.
+                frozen_time = app.run.time_left
+                app.tick(0.5)
+                self.assertEqual(app.run.time_left, frozen_time)
+
+                drawn = []
+                orig_dt = gfx.draw_text
+
+                def spy_dt(surf, text, x, y, *args, **kwargs):
+                    drawn.append((str(text), x, y))
+                    return orig_dt(surf, text, x, y, *args, **kwargs)
+
+                gfx.draw_text = spy_dt
+                try:
+                    surf = pygame.Surface((320, 180))
+                    app.scene.draw(surf)
+                    self.assertFalse(any(t.startswith("SALE NOW:") for t, _x, _y in drawn), drawn)
+                    drawn.clear()
+                    app.confirm_modal.draw(surf, (-1, -1))
+                finally:
+                    gfx.draw_text = orig_dt
+
+                modal_blob = " | ".join(t for t, _x, _y in drawn)
+                expected_sale = app.run.projected_sale()
+                self.assertIn("SALE IF ENDED NOW: +$%d" % expected_sale, modal_blob)
+                self.assertIn("COMPOST HEAP", modal_blob)
+                self.assertIn("STOCK MARKET", modal_blob)
+                self.assertIn("PROJECTED CASH:", modal_blob)
+
+                # Confirming ends the round and liquidates for the exact projected sale.
+                app.handle_key(pygame.K_RETURN)
+                self.assertIsNone(app.confirm_modal)
+                self.assertTrue(app.run.finished)
+                summary = app.run.end_round()
+                self.assertEqual(summary["sale"], expected_sale)
+            finally:
+                if old is None:
+                    os.environ.pop("BLOOM_SAVE_DIR", None)
+                else:
+                    os.environ["BLOOM_SAVE_DIR"] = old
+
+
+class SeasonalRulesTests(unittest.TestCase):
+    def test_spring_boosts_mutation_chance(self):
+        spring = Run(seed=1)
+        spring.round = 1
+        summer = Run(seed=1)
+        summer.round = 10
+        self.assertEqual(spring.season_name(), "Spring")
+        self.assertEqual(summer.season_name(), "Summer")
+        self.assertAlmostEqual(spring.mutation_chance() - summer.mutation_chance(), 0.10)
+
+    def test_summer_dries_water_faster_and_boosts_market_day_odds(self):
+        spring = Run(seed=3)
+        spring.round = 1
+        spring.twist_id = lambda _r=None: "none"
+        spring.begin_round()
+        spring.plots[0] = Plot("daisy")
+        spring.start_timer()
+        spring.water(0)
+        spring.update(4.0)
+
+        summer = Run(seed=3)
+        summer.round = 10
+        summer.twist_id = lambda _r=None: "none"
+        summer.begin_round()
+        summer.plots[0] = Plot("daisy")
+        summer.start_timer()
+        summer.water(0)
+        summer.update(4.0)
+
+        # After 4s, Summer evaporates 4 / 0.75 = 5.333s vs Spring's 4.0s.
+        self.assertLess(summer.plots[0].water_left, spring.plots[0].water_left)
+        self.assertAlmostEqual(summer.water_dry_rate(), 1.0 / 0.75)
+
+        summer_markets = sum(
+            1 for s in range(1, 400)
+            if Run(seed=s).twist_id(11) == "market"
+        )
+        spring_markets = sum(
+            1 for s in range(1, 400)
+            if Run(seed=s).twist_id(2) == "market"
+        )
+        self.assertGreater(summer_markets, spring_markets)
+
+    def test_autumn_boosts_harvest_value_and_crossbreed_rate(self):
+        spring = Run(seed=8)
+        spring.round = 2
+        spring.twist_id = lambda _r=None: "none"
+        spring.plots[0] = Plot("pumpkin")
+
+        autumn = Run(seed=8)
+        autumn.round = 19
+        autumn.twist_id = lambda _r=None: "none"
+        autumn.plots[0] = Plot("pumpkin")
+
+        self.assertEqual(autumn.season_name(), "Autumn")
+        self.assertGreater(autumn.harvest_value(0), spring.harvest_value(0))
+        self.assertAlmostEqual(autumn.season_factors()["crossbreed_mult"], 1.3)
+
+        # Roll crossbreeding many times with a 0.20 base recipe: Autumn lands ~1.3x as often.
+        def count_crosses(rnd):
+            hits = 0
+            for s in range(1, 500):
+                r = Run(seed=s)
+                r.round = rnd
+                r.twist_id = lambda _r=None: "none"
+                r.plots[0] = Plot("venus_flytrap")
+                r.plots[1] = Plot("tomato")
+                if r._roll_crossbreed(0) == "maneater_tomato":
+                    hits += 1
+            return hits
+
+        self.assertGreater(count_crosses(19), count_crosses(2))
+
+    def test_winter_slows_growth_extends_water_bans_frost_and_clamps_bounds(self):
+        winter = Run(seed=12)
+        winter.round = 28
+        winter.twist_id = lambda _r=None: "none"
+        self.assertEqual(winter.season_name(), "Winter")
+        self.assertAlmostEqual(winter.growth_speed(), 0.90)
+
+        spring = Run(seed=12)
+        spring.round = 1
+        spring.twist_id = lambda _r=None: "none"
+        self.assertAlmostEqual(winter.water_time(), spring.water_time() * 1.5)
+
+        # Frost never rolls in Winter (rounds 28..36), including quota rounds 30 & 33.
+        for s in range(1, 500):
+            r = Run(seed=s)
+            for rnd in range(28, 37):
+                self.assertNotEqual(r.twist_id(rnd), "frost")
+
+        # Combined weather + season growth stays clamped in [0.5, 2.5].
+        drought_winter = Run(seed=12)
+        drought_winter.round = 28
+        drought_winter.twist_id = lambda _r=None: "drought"
+        self.assertGreaterEqual(drought_winter.growth_speed(), 0.5)
+
+
+class ShareableAndDailySeedTests(unittest.TestCase):
+    def test_parse_seed_and_daily_seed_are_deterministic(self):
+        from .state import daily_seed_for, parse_seed
+
+        self.assertIsNone(parse_seed(""))
+        self.assertIsNone(parse_seed("   "))
+        self.assertEqual(parse_seed("12345"), 12345)
+        self.assertEqual(parse_seed("MARIGOLD"), parse_seed("marigold"))
+        self.assertGreater(parse_seed("MARIGOLD"), 0)
+
+        r1 = Run(seed="MARIGOLD")
+        r2 = Run(seed="marigold")
+        self.assertEqual(r1.seed, r2.seed)
+        self.assertEqual(r1.seed_label, "MARIGOLD")
+        r1.grant_round_packs()
+        r2.grant_round_packs()
+        self.assertEqual(r1.packs, r2.packs)
+        self.assertEqual([r1.twist_id(k) for k in range(1, 15)],
+                         [r2.twist_id(k) for k in range(1, 15)])
+
+        d1 = daily_seed_for("2026-12-07")
+        d2 = daily_seed_for("2026-12-07")
+        d3 = daily_seed_for("2026-12-08")
+        self.assertEqual(d1, d2)
+        self.assertNotEqual(d1, d3)
+
+    def test_daily_garden_ignores_perks_and_persists_best_result_defensively(self):
+        import os
+        import tempfile
+        import pygame
+        from .app import App
+
+        old = os.environ.get("BLOOM_SAVE_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["BLOOM_SAVE_DIR"] = tmp
+            try:
+                pygame.init()
+                app = App()
+                app.profile["perks"] = {"plots": 3, "yield": 5}
+                app.start_daily_run("2026-12-07")
+                self.assertEqual(app.run.daily_date, "2026-12-07")
+                self.assertEqual(app.run.perks, {})
+                self.assertEqual(len(app.run.plots), 4)
+
+                # Simulate finishing the daily run and check profile["daily"].
+                app.run.round = 9
+                app.run.total_earned = 4200
+                app.run.dead = True
+                app.finish_run()
+                rec = app.profile["daily"]["2026-12-07"]
+                self.assertEqual(rec["best_round"], 9)
+                self.assertEqual(rec["best_earned"], 4200)
+                self.assertEqual(rec["attempts"], 1)
+
+                # Corrupt/junky daily entries in profile.json are cleaned on load.
+                raw = app.saves._read_json(app.saves.profile_path)
+                raw["daily"]["bad-date"] = {"best_round": 99}
+                raw["daily"]["2026-12-06"] = "not-a-dict"
+                raw["daily"]["2026-12-07"]["best_round"] = -50
+                app.saves.save_profile(raw)
+                loaded = app.saves.load_profile()
+                self.assertNotIn("bad-date", loaded["daily"])
+                self.assertNotIn("2026-12-06", loaded["daily"])
+                self.assertEqual(loaded["daily"]["2026-12-07"]["best_round"], 0)
+            finally:
+                if old is None:
+                    os.environ.pop("BLOOM_SAVE_DIR", None)
+                else:
+                    os.environ["BLOOM_SAVE_DIR"] = old
+
+    def test_seed_modal_and_seed_labels_render_on_title_packs_and_pause(self):
+        import os
+        import tempfile
+        import pygame
+        from . import gfx
+        from .app import App
+
+        old = os.environ.get("BLOOM_SAVE_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["BLOOM_SAVE_DIR"] = tmp
+            try:
+                pygame.init()
+                app = App()
+                # Clicking NEW RUN on TitleScene opens SeedInputModal with only START and CANCEL.
+                app.handle_click((app.scene.new_btn.x + 5, app.scene.new_btn.y + 5))
+                self.assertIsNotNone(app.seed_modal)
+                self.assertEqual([b.label for b in app.seed_modal.buttons], ["START", "CANCEL"])
+
+                # Submitting while blank starts a random unseeded run.
+                app.handle_click((app.seed_modal.start_btn.x + 5, app.seed_modal.start_btn.y + 5))
+                self.assertIsNone(app.seed_modal)
+                self.assertEqual(app.scene_name, "packs")
+                self.assertEqual(app.run.seed_label, str(app.run.seed))
+
+                # Typing a custom seed and pressing Enter starts a deterministic seeded run.
+                app.saves.clear_run()
+                app.run = None
+                app.goto("title")
+                app.handle_click((app.scene.new_btn.x + 5, app.scene.new_btn.y + 5))
+                self.assertIsNotNone(app.seed_modal)
+                for ch in "GARDEN7":
+                    app.handle_key(getattr(pygame, "K_" + ch.lower(), pygame.K_7), ch)
+                app.handle_key(pygame.K_RETURN)
+                self.assertIsNone(app.seed_modal)
+                self.assertEqual(app.scene_name, "packs")
+                self.assertEqual(app.run.seed_label, "GARDEN7")
+
+                # Close any tutorial modal and verify PacksScene + PauseModal render the seed.
+                app.dialogue_modal = None
+                drawn = []
+                orig_dt = gfx.draw_text
+
+                def spy_dt(surf, text, x, y, *args, **kwargs):
+                    drawn.append(str(text))
+                    return orig_dt(surf, text, x, y, *args, **kwargs)
+
+                gfx.draw_text = spy_dt
+                try:
+                    surf = pygame.Surface((320, 180))
+                    app.scene.draw(surf)
+                    self.assertTrue(any("SEED: GARDEN7" in t for t in drawn), drawn)
+                    drawn.clear()
+                    app.open_pause()
+                    app.pause_modal.draw(surf, (-1, -1))
+                    self.assertTrue(any("GARDEN7" in t for t in drawn), drawn)
+                finally:
+                    gfx.draw_text = orig_dt
+            finally:
+                if old is None:
+                    os.environ.pop("BLOOM_SAVE_DIR", None)
+                else:
+                    os.environ["BLOOM_SAVE_DIR"] = old
+
+    def test_daily_save_reload_and_shelf_keep_daily_run_perk_free(self):
+        import os
+        import tempfile
+        import pygame
+        from .app import App
+
+        old = os.environ.get("BLOOM_SAVE_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["BLOOM_SAVE_DIR"] = tmp
+            try:
+                pygame.init()
+                app = App()
+                app.profile["heirlooms"] = 50
+                app.profile["perks"] = {"cash": 1}
+                app.start_daily_run("2026-12-07")
+                self.assertEqual(app.run.perks, {})
+
+                # Buying a perk on ShelfScene while a daily run is active upgrades
+                # profile["perks"] without mutating the active daily run or wiping perks.
+                app.goto("shelf")
+                app.scene.buy("plots")
+                self.assertEqual(app.profile["perks"]["plots"], 1)
+                self.assertEqual(app.profile["perks"]["cash"], 1)
+                self.assertEqual(app.run.perks, {})
+
+                # Continuing the saved daily run keeps it perk-free and preserves daily_date.
+                app.run = None
+                app.continue_run()
+                self.assertEqual(app.run.daily_date, "2026-12-07")
+                self.assertEqual(app.run.perks, {})
+
+                # Finishing the daily run keeps profile["perks"] intact.
+                app.run.dead = True
+                app.finish_run()
+                self.assertEqual(app.profile["perks"]["plots"], 1)
+                self.assertEqual(app.profile["perks"]["cash"], 1)
+            finally:
+                if old is None:
+                    os.environ.pop("BLOOM_SAVE_DIR", None)
+                else:
+                    os.environ["BLOOM_SAVE_DIR"] = old
+
+    def test_unicode_digits_and_invalid_calendar_dates_are_handled_safely(self):
+        from .state import parse_seed
+
+        # Non-ASCII digits hash cleanly instead of taking the ASCII integer fast-path.
+        self.assertIsInstance(parse_seed("١٢٣"), int)
+        self.assertGreater(parse_seed("١٢٣"), 0)
+
+        # Invalid calendar dates in run.json are ignored rather than accepted as daily_date.
+        bad = Run.from_dict({"seed": 42, "daily_date": "2026-99-99", "seed_label": "HELLO\nWORLD"})
+        self.assertIsNone(bad.daily_date)
+        self.assertEqual(bad.seed, 42)
+        self.assertNotIn("\n", bad.seed_label)
+
+    def test_end_early_popup_fits_all_lines_with_upkeep_weeds_and_long_species(self):
+        import types
+        import pygame
+        from . import gfx
+        from .overlays import ConfirmModal
+        from .round import RoundScene
+
+        pygame.init()
+        run = Run(seed=3)
+        run.relics = ["compost", "stock_market", "collector"]
+        run.begin_round()
+        run.plots = [
+            Plot("queen_night", progress=1.0),
+            Plot("devil_ivy", progress=1.0),
+            Plot("daisy", progress=1.0),
+            Plot("tomato", progress=1.0),
+        ]
+        run.plots[2].weed = True
+        run.start_timer()
+        run.stock_species = "queen_night"
+        run.time_left = 6.0
+
+        app = types.SimpleNamespace(run=run, mouse=(-1, -1), settings_cfg={})
+        rs = RoundScene(app)
+        details = rs.end_early_details()
+        modal = ConfirmModal(
+            app, "END ROUND EARLY?",
+            "0:06 LEFT ON THE CLOCK. UNRIPE PLANTS SELL PARTIALLY.",
+            lambda: None, confirm_label="END ROUND", details=details,
+        )
+        drawn = []
+        orig_dt = gfx.draw_text
+
+        def spy(s, text, x, y, color, scale=1, align="left", shadow=None):
+            w = orig_dt(s, text, x, y, color, scale=scale, align=align, shadow=shadow)
+            x0 = x - w // 2 if align == "center" else (x - w if align == "right" else x)
+            drawn.append((str(text), x0, y, x0 + w, y + 5 * scale))
+            return w
+
+        gfx.draw_text = spy
+        try:
+            surf = pygame.Surface((320, 180))
+            modal.draw(surf, (-1, -1))
+        finally:
+            gfx.draw_text = orig_dt
+
+        bx, by, bw, bh = modal.box
+        self.assertGreaterEqual(by, 0)
+        self.assertLessEqual(by + bh, 180)
+        for txt, x0, y0, x1, y1 in drawn:
+            self.assertGreaterEqual(x0, bx, txt)
+            self.assertLessEqual(x1, bx + bw, txt)
+            if txt not in ("END ROUND", "CANCEL"):
+                self.assertLessEqual(y1, modal.confirm_btn.y, txt)
+        self.assertTrue(any("UPKEEP / WEEDS:" in t for t, *_ in drawn), drawn)
+
+    def test_pause_and_gameover_new_run_open_seed_modal_and_daily_pause_notes_perks_off(self):
+        import os
+        import tempfile
+        import pygame
+        from . import gfx
+        from .app import App
+
+        old = os.environ.get("BLOOM_SAVE_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["BLOOM_SAVE_DIR"] = tmp
+            try:
+                pygame.init()
+                app = App()
+                app.profile["perks"] = {"cash": 2}
+                app.start_daily_run("2026-12-07")
+                app.dialogue_modal = None
+                app.open_pause()
+
+                drawn = []
+                orig_dt = gfx.draw_text
+
+                def spy(surf, text, x, y, *args, **kwargs):
+                    drawn.append(str(text))
+                    return orig_dt(surf, text, x, y, *args, **kwargs)
+
+                gfx.draw_text = spy
+                try:
+                    surf = pygame.Surface((320, 180))
+                    app.pause_modal.draw(surf, (-1, -1))
+                finally:
+                    gfx.draw_text = orig_dt
+                self.assertIn("DAILY: NO PERKS", drawn)
+                self.assertIn("DAILY: PERKS OFF", drawn)
+
+                # Clicking NEW RUN in PauseModal confirms, then opens SeedInputModal.
+                app.pause_modal.new_run_clicked()
+                self.assertIsNotNone(app.confirm_modal)
+                app.confirm_modal._do_confirm()
+                self.assertIsNotNone(app.seed_modal)
+                for ch in "PAUSESEED":
+                    app.seed_modal.on_key(getattr(pygame, "K_" + ch.lower()), ch)
+                app.seed_modal.on_key(pygame.K_RETURN)
+                self.assertIsNone(app.pause_modal)
+                self.assertIsNone(app.seed_modal)
+                self.assertEqual(app.run.seed_label, "PAUSESEED")
+                self.assertIsNone(app.run.daily_date)
+
+                # GameOverScene NEW RUN button also opens SeedInputModal.
+                app.run.dead = True
+                app.finish_run()
+                app.goto("gameover")
+                app.handle_click((app.scene.new_btn.x + 5, app.scene.new_btn.y + 5))
+                self.assertIsNotNone(app.seed_modal)
+            finally:
+                if old is None:
+                    os.environ.pop("BLOOM_SAVE_DIR", None)
+                else:
+                    os.environ["BLOOM_SAVE_DIR"] = old
+
+    def test_topbar_season_rect_covers_wide_labels_and_round_sidebar_shows_effective_water_time(self):
+        import types
+        import pygame
+        from . import gfx
+        from .round import RoundScene
+        from .scene import draw_topbar, draw_topbar_tooltip, topbar_season_rect
+
+        pygame.init()
+        surf = pygame.Surface((320, 180))
+
+        # Season hover hit-box dynamically tracks the exact drawn width of label + season chip:
+        # narrower than 88 on single-digit rounds (not bleeding into empty bar) and >88 on wide labels.
+        run = Run(seed=9)
+        run.round = 1
+        draw_topbar(surf, run)
+        narrow_rect = topbar_season_rect()
+        self.assertLess(narrow_rect[2], 70)
+        run.round = 1000
+        draw_topbar(surf, run, label="ROUND 1000 DONE")
+        rect = topbar_season_rect()
+        self.assertGreater(rect[2], narrow_rect[2])
+        self.assertGreater(rect[2], 88)
+
+        drawn = []
+        orig_dt = gfx.draw_text
+
+        def spy(s, text, x, y, *args, **kwargs):
+            drawn.append(str(text))
+            return orig_dt(s, text, x, y, *args, **kwargs)
+
+        gfx.draw_text = spy
+        try:
+            draw_topbar_tooltip(surf, (rect[2] - 2, 6), run)
+            self.assertTrue(any(run.season()["name"].upper() in t for t in drawn), drawn)
+
+            # Summer (round 10, calm weather: water_mult=0.9, dry_mult=1.25) shows real seconds (~7.2s).
+            drawn.clear()
+            srun = Run(seed=5)
+            srun.round = 10
+            srun.twist_id = lambda _rnd=None: "none"
+            srun.begin_round()
+            app = types.SimpleNamespace(run=srun, mouse=(-1, -1), settings_cfg={},
+                                        toast=lambda *a, **k: None, goto=lambda *a, **k: None)
+            rs = RoundScene(app)
+            rs.on_enter()
+            rs.draw(surf)
+            expected = "WATER %gs" % round(srun.water_time() / srun.water_dry_rate(), 2)
+            self.assertIn(expected, drawn)
+        finally:
+            gfx.draw_text = orig_dt
+
+    def test_gfx_text_and_wrap_caches_evict_fifo_without_wiping_recent_entries(self):
+        import pygame
+        from . import gfx
+
+        pygame.init()
+        saved_text = dict(gfx._text_cache)
+        saved_wrap = dict(gfx._wrap_cache)
+        try:
+            gfx._text_cache.clear()
+            for i in range(gfx._TEXT_CACHE_MAX + 10):
+                gfx._text_surface("LINE_%d" % i, (255, 255, 255), 1)
+            self.assertEqual(len(gfx._text_cache), gfx._TEXT_CACHE_MAX)
+            self.assertIn(("LINE_%d" % (gfx._TEXT_CACHE_MAX + 9), (255, 255, 255), 1), gfx._text_cache)
+            self.assertNotIn(("LINE_0", (255, 255, 255), 1), gfx._text_cache)
+
+            gfx._wrap_cache.clear()
+            for i in range(gfx._WRAP_CACHE_MAX + 5):
+                lines = gfx.wrap("WORD_%d EXTRA WORDS" % i, 80, 1)
+                lines.append("MUTATED")
+            self.assertEqual(len(gfx._wrap_cache), gfx._WRAP_CACHE_MAX)
+            # Mutating a returned list must not corrupt the cached tuple.
+            fresh = gfx.wrap("WORD_%d EXTRA WORDS" % (gfx._WRAP_CACHE_MAX + 4), 80, 1)
+            self.assertNotIn("MUTATED", fresh)
+        finally:
+            gfx._text_cache.clear()
+            gfx._text_cache.update(saved_text)
+            gfx._wrap_cache.clear()
+            gfx._wrap_cache.update(saved_wrap)
+
+
+

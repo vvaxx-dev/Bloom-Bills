@@ -3595,7 +3595,7 @@ class RunArcTests(AppTestCase):
     def test_the_endless_beat_needs_the_deed_to_be_paid_off(self):
         run = Run(seed=4)
         run.round = 25
-        self.assertNotEqual(tutorial.beat_for(run, self.app.profile)[0], "arc-past")
+        self.assertNotEqual((tutorial.beat_for(run, self.app.profile) or ("",))[0], "arc-past")
         run.endless = True
         run.quotas_paid = 8
         self.assertEqual(tutorial.beat_for(run, self.app.profile)[0], "arc-past")

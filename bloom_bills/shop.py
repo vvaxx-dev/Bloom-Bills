@@ -257,6 +257,8 @@ class ShopScene(Scene):
                 ("WEATHER: " + twist["name"].upper(), tcol),
                 (twist["desc"], TEXT),
             ]
+            if season.get("rule"):
+                lines.append(("%s: %s" % (season["name"].upper(), season["rule"]), season["color"]))
             lore = data.twist_lore(run.twist_id(nxt))
             if lore:
                 lines.append((lore, DIM))

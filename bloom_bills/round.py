@@ -160,19 +160,54 @@ class RoundScene(Scene):
         self.pick_default()
         self._sync_tray_buttons()
 
+    def end_early_details(self):
+        """Frozen liquidation breakdown lines shown when confirming END EARLY."""
+        run = self.run
+        sale_now, sale_compost, sale_stock = run.projected_sale_info()
+        details = [
+            ("SALE IF ENDED NOW: +$%s" % fmt(sale_now), GOOD if sale_now > 0 else DIM),
+        ]
+        if sale_compost:
+            details.append(("INCLUDES COMPOST HEAP X2 (FINAL 10S).", ACCENT))
+        elif run._has("compost"):
+            details.append(("COMPOST HEAP X2 NOT ACTIVE (>10S LEFT).", DIM))
+        if sale_stock:
+            stock_effect = run._sum("stock_market")
+            stock_mult = 1.0 + max(0.0, stock_effect - 1.0) * run._relic_scale("stock_market")
+            details.append((
+                "INCLUDES STOCK MARKET X%g ON %s." % (
+                    round(stock_mult, 2), data.PLANTS[sale_stock]["name"].upper()
+                ),
+                ACCENT,
+            ))
+        upkeep = sum(
+            data.PLANTS[p.species].get("upkeep", 0) * run.round
+            for group in (run.plots, run.cellar_plots) for p in group if p.species
+        )
+        weed_fee = WEED_FEE * run.round * sum(1 for p in run.plots if p.weed)
+        charges = upkeep + weed_fee
+        cash_after = max(0, run.money + sale_now - charges)
+        if charges > 0:
+            details.append(("UPKEEP / WEEDS: -$%s -> CASH $%s" % (fmt(charges), fmt(cash_after)), BAD))
+        else:
+            details.append(("PROJECTED CASH: $%s" % fmt(cash_after), TEXT))
+        return details
+
     def toggle_clock(self):
         run = self.run
         if not run.started:
             run.start_timer()
             self.start_btn.label = "END EARLY"
             self.start_btn.color = (150, 70, 60)
-        elif run.time_left > 1.0 and hasattr(self.app, "ask_confirm"):
+        elif hasattr(self.app, "ask_confirm"):
             self.app.ask_confirm(
                 "END ROUND EARLY?",
                 "%s LEFT ON THE CLOCK. UNRIPE PLANTS SELL PARTIALLY." % clock(run.time_left),
                 run.finish_early,
                 confirm_label="END ROUND",
                 danger=True,
+                details=self.end_early_details(),
+                always=True,
             )
         else:
             run.finish_early()
@@ -598,7 +633,8 @@ class RoundScene(Scene):
         if "chosen_bloom" in run.relics and run.chosen_plant is None:
             gfx.draw_text(surf, "* CLICK RELIC", 248, 102, ACCENT)
         gfx.draw_text(surf, "SPEED x%.2f" % run.growth_speed(), 248, 110, TEXT)
-        gfx.draw_text(surf, "WATER %gs" % round(run.water_time(), 2), 248, 120, WATER)
+        eff_water = run.water_time() / max(0.01, run.water_dry_rate())
+        gfx.draw_text(surf, "WATER %gs" % round(eff_water, 2), 248, 120, WATER)
         gfx.draw_text(surf, "SEEDS: %s" % fmt(sum(run.seeds.values())), 248, 130, TEXT)
         # Resale lives on the packs screen now; a nudge here keeps players from
         # hunting for a sell button in the middle of a round.
@@ -706,11 +742,14 @@ class RoundScene(Scene):
                 lines.append((lore, DIM))
             gfx.tooltip(surf, lines, mouse, 104)
         elif gfx.inside(mouse, (4, 16, 312, 11)):
+            season = run.season()
             tcol = BAD if twist.get("boss") else TONE_COLORS.get(twist.get("tone", "neutral"), TEXT)
             lines = [
                 ("WEATHER: " + twist["name"].upper(), tcol),
                 (twist["desc"], TEXT),
             ]
+            if season.get("rule"):
+                lines.append(("%s: %s" % (season["name"].upper(), season["rule"]), season["color"]))
             lore = data.twist_lore(run.twist_id())
             if lore and not run.weather_cleared:
                 lines.append((lore, DIM))

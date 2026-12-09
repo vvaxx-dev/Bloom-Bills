@@ -8,8 +8,11 @@ from .settings import CANVAS_H, CANVAS_W, DIM, PANEL, PANEL_DARK, PANEL_LIGHT, T
 from .sprites_data import FONT, GRIDS, PALETTE
 
 _text_cache = {}
+_wrap_cache = {}
 _sprite_cache = {}
 _overlay_cache = {}
+_TEXT_CACHE_MAX = 2048
+_WRAP_CACHE_MAX = 1024
 
 _DEFAULT_GLYPH = FONT["?"]
 _GLYPH_WIDTHS = {ch: len(rows[0]) + 1 for ch, rows in FONT.items()}
@@ -37,8 +40,8 @@ def _text_surface(upper_text, color, scale):
     key = (upper_text, rgb, scale)
     surf = _text_cache.get(key)
     if surf is None:
-        if len(_text_cache) > 3000:
-            _text_cache.clear()
+        if len(_text_cache) >= _TEXT_CACHE_MAX:
+            _text_cache.pop(next(iter(_text_cache)))
         w = max(1, (sum(_GLYPH_WIDTHS.get(ch, _DEFAULT_GLYPH_W) for ch in upper_text) - 1) * scale)
         surf = pygame.Surface((w, 5 * scale), pygame.SRCALPHA)
         rgba = rgb + (255,)
@@ -100,8 +103,13 @@ def wrap(text, max_width, scale=1):
     through), which is how weather descriptions and lore leaked off the right
     edge of tooltips. Split it at glyph boundaries instead.
     """
+    text_s = str(text)
+    key = (text_s, max_width, scale)
+    cached = _wrap_cache.get(key)
+    if cached is not None:
+        return list(cached)
     lines, line = [], ""
-    for word in str(text).split():
+    for word in text_s.split():
         trial = word if not line else line + " " + word
         if text_width(trial, scale) <= max_width:
             line = trial
@@ -121,6 +129,9 @@ def wrap(text, max_width, scale=1):
         line = chunk
     if line:
         lines.append(line)
+    if len(_wrap_cache) >= _WRAP_CACHE_MAX:
+        _wrap_cache.pop(next(iter(_wrap_cache)))
+    _wrap_cache[key] = tuple(lines)
     return lines
 
 

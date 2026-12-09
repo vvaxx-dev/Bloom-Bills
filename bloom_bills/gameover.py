@@ -9,14 +9,21 @@ from .formatting import fmt
 from .gfx import Button
 from .scene import Scene
 from .settings import ACCENT, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT
+from .state import format_seed_badge
 
 
 class GameOverScene(Scene):
     def on_enter(self):
         self.shelf_btn = Button(100, 114, 120, 16, "HEIRLOOM SHELF", lambda: self.app.goto("shelf"), color=(96, 70, 140))
-        self.new_btn = Button(100, 134, 120, 16, "NEW RUN", self.app.new_run, color=(70, 130, 70))
+        self.new_btn = Button(100, 134, 120, 16, "NEW RUN", self.new_run_clicked, color=(70, 130, 70))
         self.title_btn = Button(100, 154, 120, 16, "BACK TO TITLE", lambda: self.app.goto("title"), color=(130, 70, 70))
         self.buttons = [self.shelf_btn, self.new_btn, self.title_btn]
+
+    def new_run_clicked(self):
+        if hasattr(self.app, "open_seed_prompt"):
+            self.app.open_seed_prompt()
+        else:
+            self.app.new_run()
 
     def on_key(self, key):
         if key == pygame.K_ESCAPE:
@@ -41,9 +48,18 @@ class GameOverScene(Scene):
         gfx.draw_text(
             surf,
             "ROUNDS: %s   BILLS PAID: %s" % (result.get("round", 0), result.get("quotas_paid", 0)),
-            160, 40, TEXT, align="center",
+            160, 38, TEXT, align="center",
         )
-        gfx.draw_text(surf, "EARNED: $%s" % fmt(result.get("total_earned", 0)), 160, 51, TEXT, align="center")
+        seed_info = format_seed_badge(
+            seed=result.get("seed"),
+            seed_label=result.get("seed_label"),
+            daily_date=result.get("daily_date"),
+            include_numeric=bool(result.get("daily_date")),
+        )
+        earned_line = "EARNED: $%s" % fmt(result.get("total_earned", 0))
+        if seed_info:
+            earned_line += "   " + seed_info
+        gfx.draw_text(surf, gfx.fit_text(earned_line, CANVAS_W - 16), 160, 49, TEXT, align="center")
         if clean_win:
             gfx.draw_text(surf, "EVERY BILL PAID. THE BILL COLLECTOR GIVES UP.", 160, 64, GOOD, align="center")
         elif result.get("new_best"):
@@ -127,7 +143,9 @@ class ShelfScene(Scene):
         return int(self.app.profile["perks"].get(key, 0))
 
     def level(self, key):
-        return self.run.perk(key) if self.run else self.profile_level(key)
+        if self.run and not getattr(self.run, "daily_date", None):
+            return self.run.perk(key)
+        return self.profile_level(key)
 
     def cost(self, key):
         return data.perk_cost(key, self.level(key))
@@ -145,7 +163,8 @@ class ShelfScene(Scene):
                 b.enabled = banked >= price
 
     def buy(self, key):
-        if self.run:
+        live_run = self.run and not getattr(self.run, "daily_date", None)
+        if live_run:
             ok, msg, cost = self.run.buy_heirloom(key, self.app.profile["heirlooms"])
         else:
             ok, msg, cost = self._buy_on_profile(key)
@@ -153,7 +172,7 @@ class ShelfScene(Scene):
         if ok:
             bank = self.app.profile
             bank["heirlooms"] = max(0, bank["heirlooms"] - cost)
-            if self.run:
+            if live_run:
                 bank["perks"] = dict(self.run.perks)
                 self.app.save_run()
             self.app.saves.save_profile(bank)

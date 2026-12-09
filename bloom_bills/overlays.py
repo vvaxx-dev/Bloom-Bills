@@ -7,22 +7,123 @@ import pygame
 from . import data, gfx
 from .gfx import Button
 from .settings import ACCENT, BAD, DIM, GOOD, PANEL_DARK, PANEL_LIGHT, TEXT
+from .state import format_seed_badge, parse_seed
+
+
+class SeedInputModal:
+    """Compact text-input modal for starting a seeded or random New Run."""
+
+    MAX_LEN = 16
+    ALLOWED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ")
+
+    def __init__(self, app, on_submit, initial=""):
+        self.app = app
+        self.on_submit = on_submit
+        self.text = ""
+        self._parsed_seed = None
+        self._set_text(str(initial).upper()[:self.MAX_LEN])
+        self.box = (44, 34, 232, 112)
+        bx, by, bw, bh = self.box
+        self.input_rect = (bx + 14, by + 48, bw - 28, 16)
+        self.start_btn = Button(bx + 14, by + bh - 24, 96, 17, "START", self._submit, color=(70, 130, 70))
+        self.cancel_btn = Button(bx + bw - 110, by + bh - 24, 96, 17, "CANCEL", self.close, color=PANEL_LIGHT)
+        self.buttons = [self.start_btn, self.cancel_btn]
+
+    def _set_text(self, value):
+        self.text = value[:self.MAX_LEN]
+        self._parsed_seed = parse_seed(self.text)
+
+    def _submit(self):
+        cb = self.on_submit
+        seed_raw = self.text.strip()
+        self.app.seed_modal = None
+        if cb:
+            cb(seed_raw or None)
+
+    def close(self):
+        self.app.seed_modal = None
+
+    def on_click(self, pos):
+        for b in self.buttons:
+            if b.click(pos):
+                return True
+        if not gfx.inside(pos, self.box):
+            self.close()
+        return True
+
+    def on_key(self, key, unicode_text=""):
+        if key == pygame.K_ESCAPE:
+            self.close()
+            return
+        if key == pygame.K_RETURN:
+            self._submit()
+            return
+        if key == pygame.K_BACKSPACE:
+            self._set_text(self.text[:-1])
+            return
+        ch = (unicode_text or "").upper()
+        if not ch and pygame.K_a <= key <= pygame.K_z:
+            ch = chr(ord("A") + (key - pygame.K_a))
+        elif not ch and pygame.K_0 <= key <= pygame.K_9:
+            ch = chr(ord("0") + (key - pygame.K_0))
+        elif not ch and key == pygame.K_MINUS:
+            ch = "-"
+        elif not ch and key == pygame.K_SPACE:
+            ch = " "
+        updated = self.text
+        for c in ch:
+            if c in self.ALLOWED and len(updated) < self.MAX_LEN:
+                updated += c
+        if updated != self.text:
+            self._set_text(updated)
+
+    def draw(self, surf, mouse):
+        gfx.dim_overlay(surf, 175)
+        bx, by, bw, bh = self.box
+        gfx.panel(surf, bx, by, bw, bh, fill=(38, 33, 58), border=PANEL_DARK)
+        gfx.rect(surf, ACCENT, bx + 1, by + 1, bw - 2, 2)
+        gfx.draw_text(surf, "NEW GARDEN SEED", bx + bw // 2, by + 9, ACCENT, align="center")
+        gfx.rect(surf, PANEL_DARK, bx + 12, by + 19, bw - 24, 1)
+        gfx.draw_text(surf, "TYPE A CODE OR NUMBER (BLANK = RANDOM):", bx + bw // 2, by + 26, TEXT, align="center")
+        gfx.draw_text(surf, "SAME SEED = SAME WEATHER, PACKS & SHOP.", bx + bw // 2, by + 35, DIM, align="center")
+
+        ix, iy, iw, ih = self.input_rect
+        gfx.rect(surf, ACCENT, ix, iy, iw, ih)
+        gfx.rect(surf, (24, 20, 38), ix + 1, iy + 1, iw - 2, ih - 2)
+        shown = (self.text + "_") if self.text else "LEAVE BLANK FOR RANDOM_"
+        gfx.draw_text(surf, shown, ix + 5, iy + 6, TEXT if self.text else DIM)
+
+        parsed = self._parsed_seed
+        note = ("SEED #%d" % parsed) if parsed is not None else "RANDOM UNSEEDED GARDEN"
+        gfx.draw_text(surf, note, bx + bw // 2, iy + ih + 6, GOOD if parsed is not None else DIM, align="center")
+
+        for b in self.buttons:
+            b.draw(surf, mouse)
 
 
 class ConfirmModal:
     """Two-button confirmation prompt that cancels when clicked outside its frame."""
 
-    def __init__(self, app, title, message, on_confirm, confirm_label="CONFIRM", danger=True):
+    def __init__(self, app, title, message, on_confirm, confirm_label="CONFIRM", danger=True, details=None):
         self.app = app
         self.title = title
         self.message = message
+        self.details = list(details) if details else []
         self.on_confirm = on_confirm
         self.danger = danger
-        self.box = (52, 42, 216, 96)
+        if self.details:
+            bw = 224
+            msg_rows = min(2, len(gfx.wrap(self.message, bw - 24)))
+            det_rows = sum(len(gfx.wrap(dtext, bw - 24)) for dtext, _c in self.details)
+            bh = min(158, 25 + msg_rows * 8 + 6 + det_rows * 8 + 28)
+            by = (180 - bh) // 2
+            self.box = (48, by, bw, bh)
+        else:
+            self.box = (52, 42, 216, 96)
         bx, by, bw, bh = self.box
         btn_col = (150, 70, 60) if danger else (70, 130, 70)
-        self.confirm_btn = Button(bx + 14, by + bh - 25, 90, 18, confirm_label, self._do_confirm, color=btn_col)
-        self.cancel_btn = Button(bx + bw - 104, by + bh - 25, 90, 18, "CANCEL", self._do_cancel, color=PANEL_LIGHT)
+        self.confirm_btn = Button(bx + 14, by + bh - 24, 90, 18, confirm_label, self._do_confirm, color=btn_col)
+        self.cancel_btn = Button(bx + bw - 104, by + bh - 24, 90, 18, "CANCEL", self._do_cancel, color=PANEL_LIGHT)
         self.buttons = [self.confirm_btn, self.cancel_btn]
 
     def _do_confirm(self):
@@ -57,9 +158,24 @@ class ConfirmModal:
         gfx.draw_text(surf, self.title, bx + bw // 2, by + 10, stripe, align="center")
         gfx.rect(surf, PANEL_DARK, bx + 12, by + 20, bw - 24, 1)
         lines = gfx.wrap(self.message, bw - 24)
-        start_y = by + 28 + max(0, (30 - len(lines) * 8) // 2)
-        for i, line in enumerate(lines[:4]):
-            gfx.draw_text(surf, line, bx + bw // 2, start_y + i * 8, TEXT, align="center")
+        if self.details:
+            y = by + 25
+            for line in lines[:2]:
+                gfx.draw_text(surf, line, bx + bw // 2, y, TEXT, align="center")
+                y += 8
+            gfx.rect(surf, PANEL_DARK, bx + 16, y + 1, bw - 32, 1)
+            y += 5
+            max_y = by + bh - 31
+            for dtext, dcol in self.details:
+                for wline in gfx.wrap(dtext, bw - 24):
+                    if y > max_y:
+                        break
+                    gfx.draw_text(surf, wline, bx + bw // 2, y, dcol, align="center")
+                    y += 8
+        else:
+            start_y = by + 28 + max(0, (30 - len(lines) * 8) // 2)
+            for i, line in enumerate(lines[:4]):
+                gfx.draw_text(surf, line, bx + bw // 2, start_y + i * 8, TEXT, align="center")
         for b in self.buttons:
             b.draw(surf, mouse)
 
@@ -232,14 +348,21 @@ class PauseModal:
 
     def new_run_clicked(self):
         def start_fresh():
-            self.app.pause_modal = None
-            self.app.new_run()
+            if hasattr(self.app, "open_seed_prompt"):
+                def _start_seeded(seed):
+                    self.app.pause_modal = None
+                    self.app.new_run(seed=seed)
+
+                self.app.seed_modal = SeedInputModal(self.app, on_submit=_start_seeded)
+            else:
+                self.app.pause_modal = None
+                self.app.new_run()
 
         self.app.ask_confirm(
             "START A NEW RUN?",
             "YOUR CURRENT RUN PROGRESS WILL BE LOST.",
             start_fresh,
-            confirm_label="NEW RUN",
+            confirm_label="CHOOSE SEED",
             danger=True,
         )
 
@@ -305,12 +428,21 @@ class PauseModal:
         gfx.draw_text(surf, "PAUSED", bx + 10, by + 8, ACCENT, scale=2)
 
         run = self.app.run
+        is_daily = bool(run and getattr(run, "daily_date", None))
         if run:
             season = run.season()
-            gfx.draw_text(surf, "ROUND %d - %s" % (run.round, season["name"].upper()), bx + 88, by + 11, season["color"])
+            gfx.draw_text(surf, "ROUND %d - %s" % (run.round, season["name"].upper()), bx + 88, by + 8, season["color"])
+            seed_txt = run.seed_display(include_numeric=True) if hasattr(run, "seed_display") else format_seed_badge(
+                seed=run.seed,
+                seed_label=getattr(run, "seed_label", str(run.seed)),
+                daily_date=getattr(run, "daily_date", None),
+                include_numeric=True,
+            )
+            gfx.draw_text(surf, gfx.fit_text(seed_txt, bw - 120), bx + 88, by + 17, DIM)
 
         hx, hy, hw, hh = bx + 106, by + 30, 168, 108
-        gfx.panel(surf, hx, hy, hw, hh, "OWNED HEIRLOOMS", fill=(32, 27, 50))
+        panel_title = "DAILY: NO PERKS" if is_daily else "OWNED HEIRLOOMS"
+        gfx.panel(surf, hx, hy, hw, hh, panel_title, fill=(32, 27, 50))
         banked = int(self.app.profile.get("heirlooms", 0))
         gfx.draw_text(surf, "BANK: %d" % banked, hx + hw - 5, hy + 4, ACCENT, align="right")
 
@@ -331,7 +463,7 @@ class PauseModal:
             tx = hx + 25
             gfx.draw_text(surf, perk["name"], tx, ry + 2, col if owned else DIM)
             gfx.draw_text(surf, "%d/%d" % (level, perk["max"]), hx + hw - 7, ry + 2, GOOD if owned else DIM, align="right")
-            bonus = data.perk_text(key, level) if owned else "NONE OWNED"
+            bonus = data.perk_text(key, level) if owned else ("DAILY: PERKS OFF" if is_daily else "NONE OWNED")
             gfx.draw_text(surf, bonus, tx, ry + 9, ACCENT if owned else DIM)
             if hovered:
                 perk_tip = [

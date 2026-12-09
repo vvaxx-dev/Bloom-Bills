@@ -17,6 +17,7 @@ PROFILE_DEFAULT = {
     "v": 1, "heirlooms": 0, "perks": {}, "best_round": 0, "runs": 0, "wins": 0,
     "settings": SETTINGS_DEFAULT.copy(), "harvested": {}, "tutorial_done": [],
     "discovered_crossbreeds": [], "completed_runs": [], "story_seen": [],
+    "daily": {},
 }
 
 
@@ -135,6 +136,34 @@ class SaveManager:
         profile["story_seen"] = list(dict.fromkeys(
             str(x) for x in raw_story if isinstance(x, str)
         )) if isinstance(raw_story, list) else []
+
+        # Daily Garden records live locally in profile.json (and an active run
+        # sits in plain-text run.json while parked between rounds), so validate
+        # every field defensively as a personal local ledger rather than an
+        # online anti-cheat leaderboard.
+        raw_daily = profile.get("daily")
+        clean_daily = {}
+        if isinstance(raw_daily, dict):
+            from datetime import date
+            for date_key, entry in raw_daily.items():
+                if not (isinstance(date_key, str) and len(date_key) == 10 and date_key.isascii()
+                        and date_key[4] == "-" and date_key[7] == "-"
+                        and (date_key[:4] + date_key[5:7] + date_key[8:10]).isdigit()):
+                    continue
+                try:
+                    date(int(date_key[:4]), int(date_key[5:7]), int(date_key[8:10]))
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                clean_daily[date_key] = {
+                    "best_round": max(0, safe_int(entry.get("best_round", 0), 0)),
+                    "best_earned": max(0, safe_int(entry.get("best_earned", 0), 0)),
+                    "won": bool(entry.get("won", False)),
+                    "attempts": max(0, safe_int(entry.get("attempts", 0), 0)),
+                    "seed": max(0, safe_int(entry.get("seed", 0), 0)),
+                }
+        profile["daily"] = clean_daily
         return profile
 
     def save_profile(self, profile):

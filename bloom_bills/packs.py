@@ -7,6 +7,7 @@ from .formatting import fmt
 from .gfx import Button
 from .scene import Scene, TONE_COLORS, draw_topbar
 from .settings import ACCENT, BAD, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT, WATER
+from .state import format_seed_badge
 
 SEED_COLS, SEED_ROWS = 4, 2
 SEEDS_PER_PAGE = SEED_COLS * SEED_ROWS
@@ -295,6 +296,7 @@ class PacksScene(Scene):
         """
         run = self.run
         twist = run.twist(run.round)
+        season = run.season(run.round)
         tcol = BAD if twist.get("boss") else TONE_COLORS.get(twist.get("tone", "neutral"), TEXT)
         lines = [
             ("ROUND %d WEATHER" % run.round, ACCENT),
@@ -304,6 +306,8 @@ class PacksScene(Scene):
         lore = data.twist_lore(run.twist_id(run.round))
         if lore:
             lines.append((lore, DIM))
+        if season.get("rule"):
+            lines.append(("%s: %s" % (season["name"].upper(), season["rule"]), season["color"]))
         lines.append(("ROUND TIME: %dS" % run.round_time(), DIM))
         return lines
 
@@ -311,7 +315,8 @@ class PacksScene(Scene):
         run = self.run
         if data.is_new_season(run.round):
             season = run.season()
-            self.app.toast("SEASON %d: %s" % (run.season_number(), season["name"].upper()), 3.0)
+            rule = (" - " + season["rule"]) if season.get("rule") else ""
+            self.app.toast("SEASON %d: %s%s" % (run.season_number(), season["name"].upper(), rule), 3.2)
 
     def refresh(self):
         run = self.run
@@ -427,6 +432,20 @@ class PacksScene(Scene):
         elif not n:
             gfx.draw_text(surf, "NONE YET", 88, 62, DIM, align="right")
         self.open_btn.draw(surf, self.mouse)
+        seed_badge = (
+            run.seed_display(compact=True) if hasattr(run, "seed_display")
+            else format_seed_badge(
+                seed=run.seed,
+                seed_label=getattr(run, "seed_label", str(run.seed)),
+                daily_date=getattr(run, "daily_date", None),
+                compact=True,
+            )
+        )
+        gfx.draw_text(
+            surf, gfx.fit_text(seed_badge, PACKS_BOX[2] - 8),
+            PACKS_BOX[0] + PACKS_BOX[2] // 2, PACKS_BOX[1] + 85, DIM, align="center",
+        )
+        seed_chip_rect = (PACKS_BOX[0] + 4, PACKS_BOX[1] + 83, PACKS_BOX[2] - 8, 9)
 
         gfx.panel(surf, *REVEAL_BOX, "JUST OPENED")
         if self.reveal:
@@ -531,6 +550,21 @@ class PacksScene(Scene):
             if gfx.inside(self.mouse, r):
                 gfx.tooltip(surf, self.pack_lines(kind), self.mouse, 96)
                 return
+        if gfx.inside(self.mouse, seed_chip_rect):
+            if getattr(run, "daily_date", None):
+                lines = [
+                    ("DAILY GARDEN (%s)" % run.daily_date, ACCENT),
+                    ("SEED #%d - NO HEIRLOOM PERKS." % run.seed, TEXT),
+                    ("RESULTS SAVE LOCALLY IN PROFILE.JSON.", DIM),
+                ]
+            else:
+                lines = [
+                    ("GARDEN SEED: %s" % getattr(run, "seed_label", str(run.seed)), ACCENT),
+                    ("NUMERIC SEED #%d" % run.seed, TEXT),
+                    ("ENTER THIS SEED ON NEW RUN TO SHARE.", DIM),
+                ]
+            gfx.tooltip(surf, lines, self.mouse, 118)
+            return
         if gfx.inside(self.mouse, FORECAST_BOX):
             gfx.tooltip(surf, self.forecast_lines(), self.mouse, 120)
             return

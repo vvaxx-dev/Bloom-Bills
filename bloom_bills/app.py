@@ -14,14 +14,14 @@ if __package__ in (None, ""):
 
 from . import data, gfx
 from .gfx import Button
-from .overlays import ConfirmModal, PauseModal, SettingsModal
+from .overlays import ConfirmModal, PauseModal, SeedInputModal, SettingsModal
 from .save import SaveManager
 from .scene import TOPBAR_PAUSE_RECT, draw_topbar_tooltip
 from .scenes import SCENES
 from .settings import (
     BLACK, BORDERLESS, CANVAS_H, CANVAS_W, FPS, PANEL_DARK, START_SCALE, TEXT, TITLE,
 )
-from .state import Run
+from .state import Run, daily_date_str
 from .tutorial import (PREMISE_KEY, DialogueOverlay, TUTORIAL_STAGES, beat_for,
                      guide_steps, mark_beat_seen, tutorial_steps)
 
@@ -56,6 +56,7 @@ class App:
         self.pause_modal = None
         self.settings_modal = None
         self.confirm_modal = None
+        self.seed_modal = None
         self.dialogue_modal = None
         self.mouse = (0, 0)
         self.running = True
@@ -88,6 +89,7 @@ class App:
         self.pause_modal = None
         self.settings_modal = None
         self.confirm_modal = None
+        self.seed_modal = None
         self.dialogue_modal = None
         self.scene = scene
         self.scene_name = name
@@ -115,6 +117,7 @@ class App:
         self.pause_modal = None
         self.settings_modal = None
         self.confirm_modal = None
+        self.seed_modal = None
         self.dialogue_modal = None
         self.scene = SCENES[name](self, **kwargs)
         self.scene.on_enter()
@@ -137,13 +140,15 @@ class App:
             self.rebuild_window()
         self.save_settings()
 
-    def ask_confirm(self, title, message, on_confirm, confirm_label="CONFIRM", danger=True):
-        if not self.settings_cfg.get("confirmations", True):
+    def ask_confirm(self, title, message, on_confirm, confirm_label="CONFIRM",
+                    danger=True, details=None, always=False):
+        if not always and not self.settings_cfg.get("confirmations", True):
             if on_confirm:
                 on_confirm()
             return
         self.confirm_modal = ConfirmModal(
-            self, title, message, on_confirm, confirm_label=confirm_label, danger=danger,
+            self, title, message, on_confirm, confirm_label=confirm_label,
+            danger=danger, details=details,
         )
 
     def open_settings(self):
@@ -153,9 +158,15 @@ class App:
         if self.run and self.scene_name in RUN_SCENE_NAMES:
             self.pause_modal = PauseModal(self)
 
+    def open_seed_prompt(self):
+        self.seed_modal = SeedInputModal(self, on_submit=lambda s: self.new_run(seed=s))
+
     def active_modal(self):
-        """Return the highest-priority open modal (confirm > settings > dialogue > pause)."""
-        return self.confirm_modal or self.settings_modal or self.dialogue_modal or self.pause_modal
+        """Return the highest-priority open modal (confirm > seed > settings > dialogue > pause)."""
+        return (
+            self.confirm_modal or self.seed_modal or self.settings_modal
+            or self.dialogue_modal or self.pause_modal
+        )
 
     def _tutorial_done(self):
         return self.profile.setdefault("tutorial_done", [])
@@ -263,12 +274,19 @@ class App:
         self.save_settings()
         self.toast("BORDERLESS" if self.borderless else "WINDOWED")
 
-    def new_run(self):
-        self.run = Run(perks=self.profile["perks"])
+    def new_run(self, seed=None, daily_date=None):
+        if daily_date:
+            self.run = Run(daily_date=daily_date)
+        else:
+            label = seed.strip().upper()[:16] if isinstance(seed, str) and seed.strip() else None
+            self.run = Run(seed=seed, perks=self.profile["perks"], seed_label=label)
         self.run.grant_round_packs()
         self.save_run()
         self.goto("packs")
         self.start_tutorial("packs")
+
+    def start_daily_run(self, date_str=None):
+        self.new_run(daily_date=daily_date_str(date_str))
 
     def continue_run(self):
         saved = self.saves.load_run()
@@ -283,22 +301,21 @@ class App:
             self.goto("title")
             self.toast("RUN ALREADY COMPLETED AND CREDITED")
             return
-        # Apply any permanent perks bought on the Heirloom Shelf while the run was parked.
-        # profile.json is hand-editable, so clamp each target to the perk's max
-        # and skip unknown keys: an unclamped level would otherwise make the
-        # loop below run essentially forever (and grant absurd bonuses).
+        # Apply any permanent perks bought on the Heirloom Shelf while the run was parked,
+        # except on Daily Garden runs which stay perk-neutral so everyone shares the exact run.
         changed = False
-        for key, target_lv in self.profile.get("perks", {}).items():
-            if key not in data.PERKS or isinstance(target_lv, bool):
-                continue
-            try:
-                target = max(0, min(data.PERKS[key]["max"], int(target_lv)))
-            except (TypeError, ValueError, OverflowError):
-                continue
-            while self.run.perk(key) < target:
-                self.run.perks[key] = self.run.perk(key) + 1
-                self.run._apply_perk(key)
-                changed = True
+        if not getattr(self.run, "daily_date", None):
+            for key, target_lv in self.profile.get("perks", {}).items():
+                if key not in data.PERKS or isinstance(target_lv, bool):
+                    continue
+                try:
+                    target = max(0, min(data.PERKS[key]["max"], int(target_lv)))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                while self.run.perk(key) < target:
+                    self.run.perks[key] = self.run.perk(key) + 1
+                    self.run._apply_perk(key)
+                    changed = True
         if changed:
             self.save_run()
         if self.run.phase == "shop":
@@ -363,6 +380,17 @@ class App:
             # Anything already harvested (e.g. from an older save) is no mystery.
             discovered.update(sid for sid, n in harvested.items() if n and sid in data.CROSSBREEDS)
             profile["discovered_crossbreeds"] = sorted(discovered)
+            if getattr(run, "daily_date", None):
+                daily_map = dict(profile.get("daily", {}))
+                prev = daily_map.get(run.daily_date) or {}
+                daily_map[run.daily_date] = {
+                    "best_round": max(int(prev.get("best_round", 0)), int(run.round)),
+                    "best_earned": max(int(prev.get("best_earned", 0)), int(run.total_earned)),
+                    "won": bool(prev.get("won", False) or run.won),
+                    "attempts": int(prev.get("attempts", 0)) + 1,
+                    "seed": int(run.seed),
+                }
+                profile["daily"] = daily_map
             self.saves.save_profile(profile)
             self.profile.clear()
             self.profile.update(profile)
@@ -375,6 +403,8 @@ class App:
             "retired": bool(run.retired), "endless": bool(run.endless),
             "bill": s.get("bill", 0), "money": s.get("money", run.money), "new_best": new_best,
             "cause": "snail" if getattr(run, "snail_bitten", False) else "",
+            "seed": run.seed, "seed_label": getattr(run, "seed_label", str(run.seed)),
+            "daily_date": getattr(run, "daily_date", None),
         }
         self.run = None
 
@@ -416,7 +446,7 @@ class App:
         for i, line in enumerate(lines):
             gfx.draw_text(self.canvas, line, CANVAS_W // 2, y + 2 + i * 7, TEXT, align="center")
 
-    def handle_key(self, key):
+    def handle_key(self, key, unicode_text=""):
         if key == pygame.K_F11:
             self.toggle_fullscreen()
             return
@@ -425,7 +455,10 @@ class App:
             return
         modal = self.active_modal()
         if modal:
-            modal.on_key(key)
+            if isinstance(modal, SeedInputModal):
+                modal.on_key(key, unicode_text)
+            else:
+                modal.on_key(key)
             return
         if key == pygame.K_ESCAPE and self.run and self.scene_name in RUN_SCENE_NAMES:
             if not (getattr(self.scene, "shovel_mode", False) or getattr(self.scene, "choose_mode", False)):
@@ -560,7 +593,7 @@ class App:
                 elif hasattr(modal, "on_wheel"):
                     modal.on_wheel(ev.y)
             elif ev.type == pygame.KEYDOWN:
-                self.handle_key(ev.key)
+                self.handle_key(ev.key, getattr(ev, "unicode", ""))
         self.mouse = self.to_canvas(pygame.mouse.get_pos())
 
         modal = self.active_modal()
@@ -584,7 +617,7 @@ class App:
                 self.pause_modal.draw(self.canvas, (-999, -999))
             modal.draw(self.canvas, self.mouse)
         elif self.run and self.scene_name in RUN_SCENE_NAMES:
-            draw_topbar_tooltip(self.canvas, self.mouse)
+            draw_topbar_tooltip(self.canvas, self.mouse, self.run)
 
         self.draw_toasts()
         gfx.draw_cursor(self.canvas, self.mouse, self.cursor_kind())

@@ -9,6 +9,7 @@ from .formatting import fmt
 from .gfx import Button
 from .scene import Scene, draw_topbar
 from .settings import ACCENT, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT
+from .state import format_seed_badge
 
 
 class VictoryScene(Scene):
@@ -54,8 +55,20 @@ class VictoryScene(Scene):
         # Moss's line gets its own row, and the divider and the three stat lines
         # below it are spaced to clear it.
         gfx.rect(surf, PANEL_DARK, 40, 57, CANVAS_W - 80, 1)
-        gfx.draw_text(surf, "ROUNDS: %d   BILLS PAID: %d" % (run.round, run.quotas_paid),
-                      CANVAS_W // 2, 62, TEXT, align="center")
+        seed_tag = (
+            run.seed_display(prefix="SEED ") if hasattr(run, "seed_display")
+            else format_seed_badge(
+                seed=run.seed,
+                seed_label=getattr(run, "seed_label", str(run.seed)),
+                daily_date=getattr(run, "daily_date", None),
+                prefix="SEED ",
+            )
+        )
+        gfx.draw_text(
+            surf,
+            gfx.fit_text("ROUNDS: %d   BILLS PAID: %d   %s" % (run.round, run.quotas_paid, seed_tag), CANVAS_W - 24),
+            CANVAS_W // 2, 62, TEXT, align="center",
+        )
         gfx.draw_text(surf, "TOTAL EARNED: $%s" % fmt(run.total_earned),
                       CANVAS_W // 2, 71, ACCENT, align="center")
         gfx.draw_text(surf, "HEIRLOOMS THIS RUN: +%d" % run.heirloom_reward(),

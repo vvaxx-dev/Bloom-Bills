@@ -907,13 +907,29 @@ BOSS_TWISTS = [
 # background plus the one-pixel rule under it. They deliberately stay close in
 # brightness so the cash / timer / bill text keeps its contrast all year.
 SEASONS = [
-    {"name": "Spring", "short": "SPR", "art": "season_spring", "color": (130, 210, 120), "desc": "THE GARDEN WAKES UP.",
+    {"name": "Spring", "short": "SPR", "art": "season_spring", "color": (130, 210, 120),
+     "desc": "THE GARDEN WAKES UP.",
+     "rule": "+10% MUTATION CHANCE ON RIPE HARVESTS.",
+     "growth_offset": 0.0, "yield_mult": 1.0, "water_mult": 1.0, "dry_mult": 1.0,
+     "mutation_bonus": 0.10, "crossbreed_mult": 1.0, "market_weight": 1.0, "no_frost": False,
      "bar": (34, 52, 40), "trim": (96, 170, 96)},
-    {"name": "Summer", "short": "SUM", "art": "season_summer", "color": (250, 210, 70),  "desc": "LONG DAYS, THIRSTY SOIL.",
+    {"name": "Summer", "short": "SUM", "art": "season_summer", "color": (250, 210, 70),
+     "desc": "LONG DAYS, THIRSTY SOIL.",
+     "rule": "WATER DRIES 25% FASTER; MARKET DAY ODDS UP.",
+     "growth_offset": 0.0, "yield_mult": 1.0, "water_mult": 1.0, "dry_mult": 1.0 / 0.75,
+     "mutation_bonus": 0.0, "crossbreed_mult": 1.0, "market_weight": 3.0, "no_frost": False,
      "bar": (56, 46, 26), "trim": (232, 176, 56)},
-    {"name": "Autumn", "short": "AUT", "art": "season_autumn", "color": (240, 140, 50),  "desc": "THE LAST BIG HARVEST.",
+    {"name": "Autumn", "short": "AUT", "art": "season_autumn", "color": (240, 140, 50),
+     "desc": "THE LAST BIG HARVEST.",
+     "rule": "CROSSBREED CHANCE X1.3; HARVEST VALUE +10%.",
+     "growth_offset": 0.0, "yield_mult": 1.10, "water_mult": 1.0, "dry_mult": 1.0,
+     "mutation_bonus": 0.0, "crossbreed_mult": 1.3, "market_weight": 1.0, "no_frost": False,
      "bar": (56, 38, 28), "trim": (222, 116, 54)},
-    {"name": "Winter", "short": "WIN", "art": "season_winter", "color": (150, 190, 250), "desc": "SHORT DAYS, COLD GROUND.",
+    {"name": "Winter", "short": "WIN", "art": "season_winter", "color": (150, 190, 250),
+     "desc": "SHORT DAYS, COLD GROUND.",
+     "rule": "GROWTH -10%, WATER LASTS +50%, NO FROST.",
+     "growth_offset": -0.10, "yield_mult": 1.0, "water_mult": 1.50, "dry_mult": 1.0,
+     "mutation_bonus": 0.0, "crossbreed_mult": 1.0, "market_weight": 1.0, "no_frost": True,
      "bar": (30, 40, 56), "trim": (140, 180, 240)},
 ]
 
