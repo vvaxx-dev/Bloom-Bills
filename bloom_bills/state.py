@@ -330,8 +330,41 @@ class Run:
         self.weed_timer = 0.0
         self.aphid_timer = 0.0
         self.weeds_this_round = 0
+        self.hazard_tally = self._empty_hazard_tally()
+
+    @staticmethod
+    def _empty_hazard_tally():
+        return {key: 0 for key in (
+            "crows", "meteors", "starlit", "weeds", "aphids", "sick", "rot", "hail", "wither",
+        )}
 
     def _emit(self, kind, **payload):
+        """Record an event and maintain uncapped per-round hazard totals.
+
+        The visual event queue is intentionally bounded and cleared by the
+        round scene after it shows notifications. The summary ledger must not
+        depend on that transient queue, so hazard counts are tallied separately.
+        """
+        tally = self.hazard_tally
+        if kind == "eaten":
+            tally["crows"] += 1
+        elif kind == "meteor":
+            tally["meteors"] += 1
+            if payload.get("stardust") or payload.get("mutated") or (
+                    payload.get("name") and not payload.get("destroyed")):
+                tally["starlit"] += 1
+        elif kind == "weed":
+            tally["weeds"] += 1
+        elif kind == "aphid":
+            tally["aphids"] += 1
+        elif kind == "sick":
+            tally["sick"] += 1
+        elif kind == "rot":
+            tally["rot"] += 1
+        elif kind == "hail":
+            tally["hail"] += 1
+        elif kind == "wither":
+            tally["wither"] += 1
         if len(self.events) < MAX_EVENTS:
             self.events.append({"kind": kind, **payload})
 
@@ -666,6 +699,33 @@ class Run:
 
     def season_number(self, rnd=None):
         return data.season_number(self.round if rnd is None else rnd)
+
+    def weather_forecast_unlocked(self):
+        """Whether the Almanac extends the free next-round preview by two rounds."""
+        return self._has("weather_forecast")
+
+    def forecast_rows(self, start_round=None, count=3):
+        """Return calendar, bill, and optionally weather data for a short horizon.
+
+        The first upcoming round's weather is always public; the Almanac also
+        reveals the following two rounds. Season and bill information is always
+        public. A bounded count prevents unbounded forecast views.
+        """
+        start = self.round if start_round is None else max(1, int(start_round))
+        count = max(0, min(3, int(count)))
+        reveal_weather = self.weather_forecast_unlocked()
+        rows = []
+        for offset, rnd in enumerate(range(start, start + count)):
+            season = self.season(rnd)
+            bill_due = self.is_quota_round(rnd)
+            rows.append({
+                "round": rnd,
+                "season": season,
+                "season_turn": rnd > 1 and data.is_new_season(rnd),
+                "bill": self.bill_for_round(rnd) if bill_due else 0,
+                "weather": self.twist(rnd) if offset == 0 or reveal_weather else None,
+            })
+        return rows
 
     def season_name(self, rnd=None):
         return self.season(rnd)["name"]
@@ -1171,6 +1231,7 @@ class Run:
         self.creep_grown = {False: 0, True: 0}
         self.round_income = 0
         self.events = []
+        self.hazard_tally = self._empty_hazard_tally()
         self.capsule_timer = 0.0
         self.capsule_income = 0
         self.owl_timer = 0.0
@@ -2066,6 +2127,7 @@ class Run:
             "upkeep": upkeep, "upkeep_assessed": upkeep_assessed,
             "weed_fee": weed_fee, "weed_fee_assessed": weed_fee_assessed,
             "weeds": weed_count,
+            "hazards": dict(self.hazard_tally),
             "victory": False,
             "twist": self.twist_id(self.round),
             "stock_species": self.stock_species,

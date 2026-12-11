@@ -6,6 +6,7 @@ from . import gfx
 from .formatting import fmt
 from .gfx import Button
 from .scene import Scene, TONE_COLORS, draw_topbar
+from .serialization import safe_int as _safe_int
 from .settings import ACCENT, BAD, BG, CANVAS_H, CANVAS_W, DIM, GOOD, PANEL_DARK, TEXT, WATER, WEED, WIN_QUOTAS
 
 
@@ -94,22 +95,22 @@ class SummaryScene(Scene):
         ry = ly + 16
         gfx.draw_text(surf, "HARVESTS", lx + 6, ry, DIM)
         gfx.draw_text(surf, "+$%s" % fmt(harvest), lx + lw - 6, ry, GOOD if harvest else DIM, align="right")
-        ry += 11
+        ry += 9
 
         gfx.draw_text(surf, "PLANT SALES", lx + 6, ry, DIM)
         gfx.draw_text(surf, "+$%s" % fmt(sale), lx + lw - 6, ry, GOOD if sale else DIM, align="right")
-        ry += 11
+        ry += 9
 
         int_lbl = ("INTEREST (%d%%)" % rate_pct) if rate_pct else "INTEREST"
         gfx.draw_text(surf, int_lbl, lx + 6, ry, DIM)
         gfx.draw_text(surf, "+$%s" % fmt(interest), lx + lw - 6, ry, ACCENT if interest else DIM, align="right")
-        ry += 11
+        ry += 9
 
         if upkeep_assessed > 0:
             label = "CURSED PAID" if upkeep < upkeep_assessed else "CURSED UPKEEP"
             gfx.draw_text(surf, label, lx + 6, ry, BAD)
             gfx.draw_text(surf, "-$%s" % fmt(upkeep), lx + lw - 6, ry, BAD, align="right")
-            ry += 11
+            ry += 9
 
         # Lawn rent is charged per weedy patch left standing at the buzzer, and
         # it has to appear here or the money just vanishes with no explanation.
@@ -118,22 +119,59 @@ class SummaryScene(Scene):
             gfx.draw_text(surf, "%s (%d PATCH%s)" % (
                 label, weed_count, "" if weed_count == 1 else "ES"), lx + 6, ry, WEED)
             gfx.draw_text(surf, "-$%s" % fmt(weed_fee), lx + lw - 6, ry, BAD, align="right")
-            ry += 11
+            ry += 9
 
         gfx.rect(surf, PANEL_DARK, lx + 6, ry + 1, lw - 12, 1)
-        ry += 6
+        ry += 5
 
         net_prefix = "+$" if net >= 0 else "-$"
         gfx.draw_text(surf, "NET EARNED", lx + 6, ry, TEXT)
         gfx.draw_text(surf, net_prefix + fmt(abs(net)), lx + lw - 6, ry, GOOD if net >= 0 else BAD, align="right")
-        ry += 12
+        ry += 10
 
         gfx.draw_text(surf, "TOTAL CASH", lx + 6, ry, TEXT)
         gfx.draw_text(surf, "$%s" % fmt(run.money), lx + lw - 6, ry, ACCENT, align="right")
 
-        gfx.rect(surf, PANEL_DARK, lx + 6, ly + lh - 22, lw - 12, 1)
-        gfx.draw_text(surf, "HEIRLOOMS EARNED:", lx + 6, ly + lh - 14, DIM)
-        gfx.draw_text(surf, "+%d" % run.heirloom_reward(), lx + lw - 6, ly + lh - 14, ACCENT, align="right")
+        hazard_data = summary.get("hazards", {})
+        if not isinstance(hazard_data, dict):
+            hazard_data = {}
+        hazard_labels = (
+            ("crows", "CROWS ATE"), ("meteors", "METEORS"), ("starlit", "STARLIT"),
+            ("weeds", "WEEDS"), ("aphids", "APHIDS"), ("sick", "SICK"),
+            ("rot", "ROT"), ("hail", "HAIL HITS"), ("wither", "WITHERED"),
+        )
+        hazard_tokens = []
+        for key, label in hazard_labels:
+            count = max(0, _safe_int(hazard_data.get(key, 0), 0))
+            if count:
+                hazard_tokens.append("%s %s" % (label, fmt(count)))
+        if not hazard_tokens:
+            ledger_lines = ["NONE"]
+        else:
+            ledger_lines = []
+            for token in hazard_tokens:
+                candidate = (ledger_lines[-1] + " / " + token) if ledger_lines else token
+                if gfx.text_width(candidate) <= lw - 12:
+                    if ledger_lines:
+                        ledger_lines[-1] = candidate
+                    else:
+                        ledger_lines.append(candidate)
+                else:
+                    ledger_lines.append(token)
+            if len(ledger_lines) > 2:
+                shown = ledger_lines[:2]
+                hidden = len(ledger_lines) - 2
+                shown[1] = gfx.fit_text(shown[1] + " / +%d MORE" % hidden, lw - 12)
+                ledger_lines = shown
+
+        ledger_y = ry + 7
+        gfx.draw_text(surf, "HAZARD LEDGER", lx + 6, ledger_y, ACCENT)
+        for i, line in enumerate(ledger_lines[:2]):
+            gfx.draw_text(surf, gfx.fit_text(line, lw - 12), lx + 6, ledger_y + 7 * (i + 1), DIM)
+
+        gfx.rect(surf, PANEL_DARK, lx + 6, ly + lh - 17, lw - 12, 1)
+        gfx.draw_text(surf, "HEIRLOOMS EARNED:", lx + 6, ly + lh - 10, DIM)
+        gfx.draw_text(surf, "+%d" % run.heirloom_reward(), lx + lw - 6, ly + lh - 10, ACCENT, align="right")
 
         rx, ry0, rw, rh = 163, 20, 151, 124
         pending = bool(run.pending_bill)

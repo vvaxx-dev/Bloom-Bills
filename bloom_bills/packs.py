@@ -288,27 +288,36 @@ class PacksScene(Scene):
             self.sell_seed(all_of=True)
 
     def forecast_lines(self):
-        """The forecast tooltip for the round about to start.
-
-        The lore line is where Moss's warnings live: a forecast is read before
-        every round, so a hint arrives exactly when it is worth something rather
-        than in a cutscene nobody watches twice.
-        """
-        run = self.run
-        twist = run.twist(run.round)
-        season = run.season(run.round)
-        tcol = BAD if twist.get("boss") else TONE_COLORS.get(twist.get("tone", "neutral"), TEXT)
+        """Explain the free next-round weather and summarize the following calendar."""
+        rows = self.run.forecast_rows(self.run.round, 3)
+        first = rows[0]
+        season = first["season"]
+        weather = first["weather"]
+        bill = ("BILL $%s" % fmt(first["bill"])) if first["bill"] else "NO BILL"
+        turn = " SEASON TURN" if first["season_turn"] else ""
+        weather_color = BAD if weather.get("boss") else TONE_COLORS.get(weather.get("tone", "neutral"), TEXT)
         lines = [
-            ("ROUND %d WEATHER" % run.round, ACCENT),
-            (twist["name"].upper(), tcol),
-            (twist["desc"], TEXT),
+            ("ROUND %d WEATHER | %s%s | %s" % (
+                first["round"], season["name"].upper(), turn, bill,
+            ), season["color"] if first["season_turn"] else ACCENT),
+            (("BOSS: " if weather.get("boss") else "") + weather["name"].upper(), weather_color),
+            (weather["desc"], TEXT),
         ]
-        lore = data.twist_lore(run.twist_id(run.round))
+        lore = data.twist_lore(self.run.twist_id(first["round"]))
         if lore:
             lines.append((lore, DIM))
-        if season.get("rule"):
-            lines.append(("%s: %s" % (season["name"].upper(), season["rule"]), season["color"]))
-        lines.append(("ROUND TIME: %dS" % run.round_time(), DIM))
+        for row in rows[1:]:
+            season = row["season"]
+            weather = row["weather"]
+            weather_label = weather["name"].upper() if weather else "WEATHER HIDDEN (ALMANAC)"
+            bill = ("BILL $%s" % fmt(row["bill"])) if row["bill"] else "NO BILL"
+            turn = " SEASON TURN" if row["season_turn"] else ""
+            lines.append(("R%d %s%s | %s | %s" % (
+                row["round"], season["name"].upper(), turn, weather_label, bill,
+            ), season["color"] if row["season_turn"] else TEXT))
+        if first["season"].get("rule"):
+            lines.append(("SEASON RULE: " + first["season"]["rule"], first["season"]["color"]))
+        lines.append(("ROUND TIME: %dS" % self.run.round_time(), DIM))
         return lines
 
     def announce_season(self):
@@ -410,6 +419,7 @@ class PacksScene(Scene):
 
     def draw(self, surf):
         run = self.run
+        twist = run.twist(run.round)
         gfx.rect(surf, BG, 0, 0, CANVAS_W, CANVAS_H)
         draw_topbar(surf, run, mouse=self.mouse)
 
@@ -483,21 +493,33 @@ class PacksScene(Scene):
             gfx.draw_text(surf, "WHAT YOU GET", 212, 58, DIM, align="center")
 
         fx, fy, fw, fh = FORECAST_BOX
-        twist = run.twist(run.round)
-        tcol = BAD if twist.get("boss") else TONE_COLORS.get(twist.get("tone", "neutral"), TEXT)
+        rows = run.forecast_rows(run.round, 3)
         gfx.panel(surf, fx, fy, fw, fh, fill=(38, 33, 58))
-        gfx.rect(surf, tcol, fx, fy, 3, fh)
-        prefix = "BOSS FORECAST: " if twist.get("boss") else "WEATHER FORECAST: "
-        time_label = "%dS" % run.round_time()
-        # Leave room for the round-time chip, then measure rather than guessing
-        # how many characters of "THE GARDEN GHOST" will fit.
-        head_width = fw - 12 - gfx.text_width(time_label) - 4
-        gfx.draw_text(surf, gfx.fit_text(prefix + twist["name"].upper(), head_width),
-                      fx + 7, fy + 4, tcol)
-        gfx.draw_text(surf, time_label, fx + fw - 5, fy + 4, DIM, align="right")
-        desc_lines = gfx.wrap(twist.get("short", twist["desc"]), fw - 12)
-        for k, line in enumerate(desc_lines[:2]):
-            gfx.draw_text(surf, line, fx + 7, fy + 13 + k * 7, DIM if k else TEXT)
+        gfx.rect(surf, ACCENT if run.weather_forecast_unlocked() else DIM, fx, fy, 3, fh)
+        for i, row in enumerate(rows):
+            season = row["season"]
+            y = fy + 3 + i * 8
+            round_label = gfx.fit_text("R%d" % row["round"], 18)
+            gfx.draw_text(surf, round_label, fx + 6, y, TEXT)
+            season_label = ("*" if row["season_turn"] else "") + season["short"]
+            season_x = fx + max(21, 6 + gfx.text_width(round_label) + 3)
+            gfx.draw_text(surf, season_label, season_x, y,
+                          season["color"] if row["season_turn"] else DIM)
+            bill_label = "$" + fmt(row["bill"]) if row["bill"] else "NO BILL"
+            bill_width = 31 if row["bill"] else 28
+            bill_x = fx + fw - 4
+            gfx.draw_text(surf, gfx.fit_text(bill_label, bill_width), bill_x, y,
+                          BAD if row["bill"] else GOOD, align="right")
+            weather = row["weather"]
+            weather_text = (("BOSS " if weather.get("boss") else "") + weather["name"].upper()) if weather else "WEATHER HIDDEN"
+            weather_color = (
+                BAD if weather and weather.get("boss") else
+                TONE_COLORS.get(weather.get("tone", "neutral"), TEXT) if weather else DIM
+            )
+            weather_left = fx + 48
+            weather_right = bill_x - bill_width - 3
+            weather_width = max(12, weather_right - weather_left)
+            gfx.draw_text(surf, gfx.fit_text(weather_text, weather_width), weather_left, y, weather_color)
 
         gfx.panel(surf, *SEED_BOX, "YOUR SEEDS")
         target, owned, price = self._sync_sell_buttons()

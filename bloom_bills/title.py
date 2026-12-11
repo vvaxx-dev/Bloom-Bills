@@ -27,6 +27,10 @@ class TitleScene(Scene):
             12, 126, 48, 42, "INDEX", lambda: self.app.goto("index"),
             color=(112, 72, 48), icon="book", icon_scale=2,
         )
+        self.records_btn = Button(
+            260, 126, 48, 42, "RECORDS", lambda: self.app.goto("records"),
+            color=(56, 108, 128),
+        )
         self.cog_btn = Button(
             295, 7, 19, 19, "", self.app.open_settings,
             icon="cog", chromeless=True, hover_subs=gfx.COG_HOVER_SUBS,
@@ -34,7 +38,7 @@ class TitleScene(Scene):
         self.guide_btn = Button(12, 7, 48, 19, "GUIDE", self.app.open_guide, color=(70, 130, 70))
         self.buttons = [
             self.continue_btn, self.new_btn, self.daily_btn, self.shelf_btn, self.quit_btn,
-            self.book_btn, self.cog_btn, self.guide_btn,
+            self.book_btn, self.records_btn, self.cog_btn, self.guide_btn,
         ]
 
     def draw(self, surf):
@@ -56,6 +60,12 @@ class TitleScene(Scene):
                 ("PLANTS & UPGRADES", TEXT),
                 ("RELICS + HEIRLOOMS", DIM),
             ], self.mouse, 120)
+        elif self.records_btn.hover(self.mouse):
+            gfx.tooltip(surf, [
+                ("DAILY RECORDS", ACCENT),
+                ("YOUR LOCAL SCOREBOARD", TEXT),
+                ("MEMORIAL GARDEN: LIFETIME HARVESTS", DIM),
+            ], self.mouse, 124)
         elif self.daily_btn.hover(self.mouse):
             today = daily_date_str()
             rec = self.profile.get("daily", {}).get(today)

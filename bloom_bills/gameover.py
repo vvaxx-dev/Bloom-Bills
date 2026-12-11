@@ -14,10 +14,11 @@ from .state import format_seed_badge
 
 class GameOverScene(Scene):
     def on_enter(self):
-        self.shelf_btn = Button(100, 114, 120, 16, "HEIRLOOM SHELF", lambda: self.app.goto("shelf"), color=(96, 70, 140))
-        self.new_btn = Button(100, 134, 120, 16, "NEW RUN", self.new_run_clicked, color=(70, 130, 70))
-        self.title_btn = Button(100, 154, 120, 16, "BACK TO TITLE", lambda: self.app.goto("title"), color=(130, 70, 70))
-        self.buttons = [self.shelf_btn, self.new_btn, self.title_btn]
+        self.shelf_btn = Button(100, 112, 120, 13, "HEIRLOOM SHELF", lambda: self.app.goto("shelf"), color=(96, 70, 140))
+        self.records_btn = Button(100, 126, 120, 13, "DAILY RECORDS / GARDEN", lambda: self.app.goto("records"), color=(56, 108, 128))
+        self.new_btn = Button(100, 140, 120, 13, "NEW RUN", self.new_run_clicked, color=(70, 130, 70))
+        self.title_btn = Button(100, 154, 120, 13, "BACK TO TITLE", lambda: self.app.goto("title"), color=(130, 70, 70))
+        self.buttons = [self.shelf_btn, self.records_btn, self.new_btn, self.title_btn]
 
     def new_run_clicked(self):
         if hasattr(self.app, "open_seed_prompt"):

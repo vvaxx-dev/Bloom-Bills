@@ -30,6 +30,34 @@ class ShopScene(Scene):
         self.buttons = self.buy_buttons + self.sell_buttons + [self.plot_btn, self.reroll_btn, self.next_btn]
         self.refresh()
 
+    def forecast_lines(self):
+        """Detailed next-round preview followed by two compact calendar entries."""
+        rows = self.run.forecast_rows(self.run.round + 1, 3)
+        first = rows[0]
+        season, weather = first["season"], first["weather"]
+        bill = ("BILL $%s" % fmt(first["bill"])) if first["bill"] else "NO BILL"
+        turn = " SEASON TURN" if first["season_turn"] else ""
+        color = BAD if weather.get("boss") else TONE_COLORS.get(weather.get("tone", "neutral"), TEXT)
+        lines = [
+            ("R%d %s%s | %s" % (first["round"], season["name"].upper(), turn, bill),
+             season["color"] if first["season_turn"] else ACCENT),
+            ("WEATHER: " + ("BOSS: " if weather.get("boss") else "") + weather["name"].upper(), color),
+            (weather["desc"], TEXT),
+        ]
+        lore = data.twist_lore(self.run.twist_id(first["round"]))
+        if lore:
+            lines.append((lore, DIM))
+        for row in rows[1:]:
+            season, weather = row["season"], row["weather"]
+            weather_label = weather["name"].upper() if weather else "WEATHER HIDDEN (ALMANAC)"
+            bill = ("BILL $%s" % fmt(row["bill"])) if row["bill"] else "NO BILL"
+            turn = " SEASON TURN" if row["season_turn"] else ""
+            lines.append(("R%d %s%s | %s | %s" % (
+                row["round"], season["name"].upper(), turn, weather_label, bill,
+            ), season["color"] if row["season_turn"] else TEXT))
+        lines.append(("* MARKS A SEASON TURN (EVERY NINTH ROUND).", GOOD))
+        return lines
+
     def relic_display_order(self):
         """Original relic indices in rarity order, for the owned-relic row.
 
@@ -221,25 +249,21 @@ class ShopScene(Scene):
                 gfx.draw_text(surf, "EMPTY", x + slot_w // 2, 134, (70, 62, 96), align="center")
 
         fx, fy, fw, fh = FORECAST_RECT
-        nxt = run.round + 1
-        twist = run.twist(nxt)
-        season = run.season(nxt)
-        tcol = BAD if twist.get("boss") else TONE_COLORS.get(twist.get("tone", "neutral"), TEXT)
+        row = run.forecast_rows(run.round + 1, 1)[0]
+        weather, season = row["weather"], row["season"]
+        tcol = BAD if weather.get("boss") else TONE_COLORS.get(weather.get("tone", "neutral"), TEXT)
         gfx.panel(surf, fx, fy, fw, fh, fill=(38, 33, 58))
         gfx.rect(surf, tcol, fx, fy, 2, fh)
-        gfx.draw_text(surf, "R%d" % nxt, fx + 5, fy + 3, TEXT)
-        gfx.draw_text(surf, season["short"], fx + 24, fy + 3, season["color"])
-        if run.is_quota_round(nxt):
-            gfx.draw_text(surf, "$" + fmt(run.bill_for_round(nxt)), fx + fw - 4, fy + 3, BAD, align="right")
+        gfx.draw_text(surf, "R%d" % row["round"], fx + 5, fy + 3, TEXT)
+        gfx.draw_text(surf, ("*" if row["season_turn"] else "") + season["short"],
+                      fx + 24, fy + 3, season["color"])
+        if row["bill"]:
+            gfx.draw_text(surf, "$" + fmt(row["bill"]), fx + fw - 4, fy + 3, BAD, align="right")
         else:
             gfx.draw_text(surf, "NO BILL", fx + fw - 4, fy + 3, GOOD, align="right")
-
-        wname = gfx.fit_text(twist["name"].upper(), fw - 10)
-        gfx.draw_text(surf, wname, fx + 5, fy + 11, tcol)
-        # Short weather lines replace the old "HOVER INFO" placeholder so the
-        # forecast chip stays inside its 98px panel even for Eclipse or bosses.
-        sub = ("BOSS! " if twist.get("boss") else "") + twist.get("short", twist["desc"])
-        if twist["name"] == "Fair Weather":
+        gfx.draw_text(surf, gfx.fit_text(weather["name"].upper(), fw - 10), fx + 5, fy + 11, tcol)
+        sub = weather.get("short", weather["desc"])
+        if weather["name"] == "Fair Weather":
             sub = "CALM SKIES"
         gfx.draw_text(surf, gfx.fit_text(sub, fw - 10), fx + 5, fy + 18, DIM)
 
@@ -248,22 +272,7 @@ class ShopScene(Scene):
         self.next_btn.draw(surf, self.mouse)
 
         if gfx.inside(self.mouse, FORECAST_RECT):
-            bill_line = (
-                ("BILL DUE: $%s" % fmt(run.bill_for_round(nxt)), BAD)
-                if run.is_quota_round(nxt) else ("NO BILL DUE", GOOD)
-            )
-            lines = [
-                ("NEXT: ROUND %d (%s)" % (nxt, season["name"].upper()), ACCENT),
-                ("WEATHER: " + twist["name"].upper(), tcol),
-                (twist["desc"], TEXT),
-            ]
-            if season.get("rule"):
-                lines.append(("%s: %s" % (season["name"].upper(), season["rule"]), season["color"]))
-            lore = data.twist_lore(run.twist_id(nxt))
-            if lore:
-                lines.append((lore, DIM))
-            lines.append(bill_line)
-            gfx.tooltip(surf, lines, self.mouse, 118)
+            gfx.tooltip(surf, self.forecast_lines(), self.mouse, 118)
         elif owned_hover is not None:
             rid = run.relics[owned_hover]
             refund = run.relic_refund(rid)

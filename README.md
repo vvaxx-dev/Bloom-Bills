@@ -7,7 +7,7 @@ A compact gardening economy game: grow crops against a clock, pay eight escalati
 | System | Current value |
 | --- | --- |
 | Canvas | 320×180 internal resolution, integer-scaled 6× by default; 2×–8× in Settings, borderless by default |
-| Runtime | About 17,500 lines of Python in the `bloom_bills` package across 32 files (including six test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5`, which needs Python 3.10+ |
+| Runtime | About 20,000 lines of Python in the `bloom_bills` package across 34 files (including seven test modules and a sprite preview tool); one runtime dependency: `pygame-ce>=2.5`, which needs Python 3.10+ |
 | Round clock | 45 seconds for rounds 1–3; the base drops 2 seconds per round from round 4 to a 30-second floor, then weather/relics can add or remove time, with a 10-second minimum |
 | Starting position | $15, 4 surface plots, and 2 free packs of 3 seeds each |
 | Bills | Rounds 3, 6, 9 … 24; `300 × 5^(bill-1)`, so the eighth is **$23,437,500** |
@@ -27,7 +27,7 @@ The game lives in the `bloom_bills` package — the repository directory itself 
 
 `save.py` writes two JSON files with atomic temp-file replacement (the bytes are flushed and fsynced before the rename, so a crash mid-write cannot publish a truncated save):
 
-- `profile.json` — banked heirlooms, purchased perk levels, best round, settings, harvest milestones, discovered crossbreeds, and completed tutorial stages.
+- `profile.json` — banked heirlooms, purchased perk levels, lifetime best round, settings, harvested-species counts, discovered crossbreeds, per-date Daily Garden bests/attempts, and completed tutorial stages. The title screen's **Records** button reads those existing profile ledgers as a local daily scoreboard and a paged memorial garden.
 - `run.json` — the active run snapshot, including RNG state so forecasts stay stable after a reload, plus any crossbreeds discovered this run (merged into `profile.json` when the run ends, and written there the moment one drops). The snapshot is only ever written between rounds (`packs`, `shop`, `summary`) — never mid-round, because reloading resets a live round to the packs screen and a mid-round snapshot would destroy the seeds its planted crops were grown from. Closing the window saves the same between-round states the pause menu's QUIT does.
 
 Completed runs carry an identifier recorded in the profile before the run file is cleared. If the game stops between those operations, continuing the leftover run will not award it twice. Existing run snapshots without an identifier remain supported. Invalid JSON is preserved in a `.bak` file (or a numbered backup if one already exists); an I/O error is not treated as corruption.
@@ -59,7 +59,7 @@ Four twists put hazards on the plots themselves rather than on the round's multi
 
 Unplanted seeds are sold on the packs screen, not mid-round. The seed shelf is clickable; **SELL 1** and **SELL ALL** use `max(1, 25% of the plant's sell value)`, so a Daisy seed is $1 and a Golden Orchid seed is $125. The round tray's tooltip still shows resale value and points back to the packs screen.
 
-The packs screen has three paged shelves: unopened packs (12 per page), owned seeds (8 per page, with the resale strip), and packs for sale (4 per page). Left/Right, Up/Down, and the mouse wheel page the relevant shelf; hovering a pack shows its weighted contents and odds. The round screen's forecast and banner use compact weather lines measured against the 320px canvas, so long descriptions do not paint off screen.
+The packs screen has three paged shelves: unopened packs (12 per page), owned seeds (8 per page, with the resale strip), and packs for sale (4 per page). Left/Right, Up/Down, and the mouse wheel page the relevant shelf; hovering a pack shows its weighted contents and odds. Packs and shop show the next round's weather for free, including boss warnings, season, and bill. Hovering the outlook shows a three-round calendar; an asterisk marks each fixed nine-round season turn, and the Almanac reveals the weather in the two rounds after the next. The round screen's current-weather banner remains visible, and its text is measured against the 320px canvas.
 
 ## The bill ladder
 
@@ -67,7 +67,7 @@ A bill is due after every third round. Round 3 is deterministic Fair Weather; la
 
 `300, 1,500, 7,500, 37,500, 187,500, 937,500, 4,687,500, 23,437,500`.
 
-The post-round summary asks you to pay the bill explicitly. If you cannot afford it, the **PAY $…** button is disabled unless you have an unused **Old Insurance Card** waiver; the button then reads **USE WAIVER** instead. The **DON'T PAY** button ends the run, with a confirmation if you could have afforded the bill. After the eighth bill, endless mode multiplies each subsequent bill by 6, still every third round.
+The post-round summary asks you to pay the bill explicitly and now includes a compact hazard ledger (crows eaten, meteor strikes/starlit outcomes, and other recorded hazards); lawn rent is itemized separately in the round breakdown. If you cannot afford the bill, the **PAY $…** button is disabled unless you have an unused **Old Insurance Card** waiver; the button then reads **USE WAIVER** instead. The **DON'T PAY** button ends the run, with a confirmation if you could have afforded the bill. After the eighth bill, endless mode multiplies each subsequent bill by 6, still every third round.
 
 ## Weather, bosses, and seasons
 
@@ -116,7 +116,7 @@ Four twists mark the soil instead of retuning the whole round, so they are read 
 
 Disease spreads plot-to-plot and never across a gap, and each sick plot rolls **once** per contagion tick against a single random neighbour, so one case cannot cascade down a row in one frame. Sulphur Duster softens all three disease penalties by `sick_relief` and halves the spread chance; Lightning Rod removes the meteor's destroy branch, leaving only the upside. Weeds and stardust both live on *empty* plots, so they compete: a meteor that lands on a weedy plot burns the weed and leaves nothing behind.
 
-Most boss events are surface-only; global time changes still affect the run. A season lasts nine rounds: rounds 1–9 are Spring, 10–18 Summer, 19–27 Autumn, 28–36 Winter, then the cycle repeats. Each season has a topbar tint and pixel-art emblem; Autumn leaves and Winter snow are visual effects. Seasons are mostly cosmetic, except that the Garden Ghost is restricted to Autumn.
+Most boss events are surface-only; global time changes still affect the run. A season lasts exactly nine rounds: rounds 1–9 are Spring, 10–18 Summer, 19–27 Autumn, 28–36 Winter, then the cycle repeats. Season rules are Spring (+10% mutation chance), Summer (water dries 25% faster and Market Day odds rise), Autumn (+30% crossbreed chance and +10% harvest value), and Winter (-10% growth, +50% water duration, and no Frost). Each season also has a topbar tint and pixel-art emblem; Autumn leaves and Winter snow are visual effects, and the Garden Ghost is restricted to Autumn.
 
 ## Seeds and packs
 
@@ -236,15 +236,15 @@ Long weather text, relic descriptions, and heirloom lore are hard-wrapped at gly
 | Right click | Cancel shovel or Chosen Bloom selection mode during a round |
 | Space | Start the round clock; open the next pack on the packs screen; advance dialogue; continue where offered |
 | Enter | Continue/confirm on the title, packs, summary, game-over, settings, and confirmation screens |
-| X / Delete / Backspace | Toggle the shovel in a round; Backspace also goes back from the Garden Index or Heirloom Shelf |
+| X / Delete / Backspace | Toggle the shovel in a round; Backspace also goes back from the Garden Index, Heirloom Shelf, or Records |
 | Click with the shovel | Dig up a crop (no seed back), clear a weed patch, or cure a diseased plot; weeds need no confirmation |
-| Tab | Switch surface/cellar in a round; switch Plants/Upgrades in the Garden Index |
+| Tab | Switch surface/cellar in a round; switch Plants/Upgrades in the Garden Index or Daily Records/Memorial Garden |
 | 1–6 | Select one of the six visible seeds in the round tray |
 | 1–8 | Select one of the eight visible seeds to sell on the packs screen |
 | Left / Right | Page the seed tray, seed shelf, Garden Index, or heirloom pages |
 | A / D | Page the Heirloom Shelf or the owned-heirloom list in the pause panel |
 | Up / Down | Cycle Garden Index subsections or page the pack shelves |
-| Mouse wheel | Page the hovered packs-screen shelf, round seed tray, Garden Index, or heirloom pages |
+| Mouse wheel | Page the hovered packs-screen shelf, round seed tray, Garden Index, Heirloom Shelf, or Records |
 | F11 | Toggle fullscreen |
 | F12 | Toggle borderless window |
 | F2 / F3 | With `BLOOM_DEBUG=1`: toggle 10× round speed / add $10,000 |
@@ -280,8 +280,8 @@ The code is split by responsibility, with `pygame-ce` as the only runtime depend
 - `state.py` is the headless simulation: plots, growth, harvesting, weather, relics, bills, serialization. It imports no pygame, only `math`, `random`, and the local `data`/`settings` modules.
 - `bloom_bills/data.py` is the canonical game content: plants, mutants, packs, relics, heirlooms, twists, seasons, and pairing tables.
 - `settings.py` holds the tuning constants and display geometry.
-- `round.py` is the growing screen and calls `Run.update()` each frame; `scene.py` defines the shared `Scene` base class and topbar, and `scenes.py` registers all nine scenes.
-- `packs.py`, `shop.py`, `summary.py`, `gameover.py`, `victory.py`, `title.py`, `index.py`, and `overlays.py` cover the other screens and modals.
+- `round.py` is the growing screen and calls `Run.update()` each frame; `scene.py` defines the shared `Scene` base class and topbar, and `scenes.py` registers all ten scenes.
+- `packs.py`, `shop.py`, `summary.py`, `gameover.py`, `victory.py`, `title.py`, `index.py`, `records.py`, and `overlays.py` cover the other screens and modals.
 - `gfx.py` draws the pixel font, panels, buttons, tooltips, sprites, and custom cursor.
 - `sprites_data.py` stores every art grid and palette; `ambient.py` draws critters, weather particles, hazard ambience (drifting spores, incoming fireballs, swaying weed), and the cursor snail.
 

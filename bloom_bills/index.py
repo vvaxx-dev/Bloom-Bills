@@ -68,6 +68,12 @@ def _shorten(text, width):
     return gfx.fit_text(str(text), width, ellipsis="")
 
 
+def plant_art_meta(plant_id):
+    """Resolve a plant's base art and optional mutant colour substitutions."""
+    meta = data.PLANTS[plant_id]
+    return meta.get("art", meta.get("base", plant_id)), meta.get("subs")
+
+
 _FOOTER_LIMIT = 161
 
 
@@ -402,10 +408,8 @@ class IndexScene(Scene):
                     "???", entry_id, _silhouette_subs(),
                     data.RARITY_COLORS[meta["rarity"]], "",
                 )
-            return (
-                meta["name"], meta.get("art", meta.get("base", entry_id)), meta.get("subs"),
-                data.RARITY_COLORS[meta["rarity"]], "",
-            )
+            art, subs = plant_art_meta(entry_id)
+            return meta["name"], art, subs, data.RARITY_COLORS[meta["rarity"]], ""
         if self.entry_type == "relics":
             meta = data.RELICS[entry_id]
             return meta["name"], entry_id, None, data.RARITY_COLORS[meta["rarity"]], ""
